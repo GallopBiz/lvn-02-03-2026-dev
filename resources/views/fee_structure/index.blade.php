@@ -1149,7 +1149,7 @@
                         @foreach($fee_structure as $fee)
                             <div class="student-meta-item">
                                 <span class="meta-label">Class</span>
-                                <h3>{{ $fee->class_name }}</h3>
+                                <h3>{{ \App\Academic\AcademicHelper::toRoman($fee->class_name ?? '') ?: ($fee->class_name ?? '') }}</h3>
                             </div>
                         @endforeach
                     </div>

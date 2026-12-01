@@ -151,47 +151,35 @@
     }
 
     .receipt-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 16px;
-      padding-bottom: 16px;
+      padding-bottom: 14px;
       border-bottom: 1px solid #e2e8f0;
-      margin-bottom: 18px;
-      flex-wrap: wrap;
+      margin-bottom: 16px;
     }
 
-    .school-brand {
+    .receipt-logo-wrap {
       display: flex;
+      justify-content: center;
       align-items: center;
-      gap: 12px;
+      width: 100%;
+      padding-bottom: 12px;
     }
 
     .school-logo {
-      height: 54px;
+      max-height: 76px;
+      max-width: 100%;
+      height: auto;
       width: auto;
       object-fit: contain;
     }
 
-    .school-name {
-      margin: 0;
-      font-size: 17px;
-      font-weight: 700;
-      color: #0f172a;
-      letter-spacing: -0.01em;
-    }
-
-    .receipt-doc-label {
-      margin: 2px 0 0;
-      font-size: 12px;
-      font-weight: 600;
-      color: #475569;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-
-    .receipt-stamp-box {
-      text-align: right;
+    .receipt-meta-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 12px;
+      border-top: 1px solid #f1f5f9;
+      flex-wrap: wrap;
     }
 
     .paid-stamp {
@@ -205,15 +193,16 @@
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.06em;
-      padding: 4px 10px;
+      padding: 5px 12px;
       border-radius: 6px;
-      margin-bottom: 6px;
+      margin-left: auto;
+      white-space: nowrap;
     }
 
     .receipt-meta-small {
-      font-size: 12px;
+      font-size: 12.5px;
       color: #475569;
-      line-height: 1.5;
+      line-height: 1.55;
     }
 
     .receipt-meta-small strong {
@@ -431,10 +420,6 @@
         padding: 16px 14px;
       }
 
-      .receipt-stamp-box {
-        text-align: left;
-      }
-
       .info-panels {
         grid-template-columns: 1fr;
         gap: 10px;
@@ -447,20 +432,44 @@
     }
 
     @media print {
+      @page {
+        size: A4 portrait;
+        margin: 10mm;
+      }
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
       body {
-        background: #ffffff;
-        padding: 0;
+        background: #ffffff !important;
+        padding: 0 !important;
+        margin: 0 !important;
       }
       .no-print {
         display: none !important;
       }
       .page-shell {
-        max-width: 100%;
+        max-width: 100% !important;
+        width: 100% !important;
       }
       .receipt-card {
-        border: 1px solid #cbd5e1;
-        box-shadow: none;
-        border-radius: 0;
+        border: 1px solid #cbd5e1 !important;
+        box-shadow: none !important;
+        border-radius: 6px !important;
+        break-inside: avoid;
+      }
+      .receipt-body {
+        padding: 18px 20px !important;
+      }
+      .info-panels {
+        grid-template-columns: 1fr 1fr !important;
+        gap: 12px !important;
+      }
+      .receipt-meta-bar {
+        flex-wrap: nowrap !important;
+      }
+      .table-wrapper {
+        overflow: visible !important;
       }
     }
   </style>
@@ -491,7 +500,7 @@
 
     $className = trim((string) ($first->class_name ?? ''));
     $sectionName = $cleanJsonVal($first->section_name ?? '');
-    $classSection = trim($className . ($sectionName !== '' ? ' - ' . $sectionName : ''));
+    $classSection = \App\Academic\AcademicHelper::formatClassSection($className, $sectionName);
     if ($classSection === '') {
         $classSection = 'N/A';
     }
@@ -547,19 +556,15 @@
       <div class="receipt-body">
         <!-- School Header -->
         <div class="receipt-header">
-          <div class="school-brand">
+          <div class="receipt-logo-wrap">
             <img src="{{ asset('assets/backend/images/LVN-logo.png') }}" alt="LVN Logo" class="school-logo" />
-            <div>
-              <h2 class="school-name">LVN School, Indore</h2>
-              <p class="receipt-doc-label">Official Fee Payment Receipt</p>
-            </div>
           </div>
-          <div class="receipt-stamp-box">
-            <span class="paid-stamp"><i class="fa fa-check-circle"></i> Paid &amp; Verified</span>
+          <div class="receipt-meta-bar">
             <div class="receipt-meta-small">
               <div>Receipt No.: <strong>{{ $displayReceiptNo }}</strong></div>
               <div>Date: <strong>{{ $paymentDateFormatted }}</strong></div>
             </div>
+            <span class="paid-stamp"><i class="fa fa-check-circle"></i> Paid &amp; Verified</span>
           </div>
         </div>
 
@@ -691,7 +696,7 @@
         margin:       0.35,
         filename:     'LVN_Receipt_{{ $scholarNo }}_{{ $transactionId }}.pdf',
         image:        { type: 'jpeg', quality: 0.98 },
-        html2canvas:  { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+        html2canvas:  { scale: 2, useCORS: true, backgroundColor: '#ffffff', windowWidth: 820 },
         jsPDF:        { unit: 'in', format: 'a4', orientation: 'portrait' }
       };
 

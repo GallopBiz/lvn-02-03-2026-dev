@@ -209,7 +209,7 @@
         <h2>Student Name: {{ $student->student_name }} </h2>
         <h3> Scholar No. : {{ $student->scholar_no }}</h3>
         @foreach($fee_structure as $fee)
-            <h3>Class: {{ $fee->class_name }} </h3>
+            <h3>Class: {{ \App\Academic\AcademicHelper::toRoman($fee->class_name ?? '') ?: ($fee->class_name ?? '') }} </h3>
         @endforeach
         
         <div class="table-responsive" style="display:none;">
