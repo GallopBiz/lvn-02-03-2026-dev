@@ -190,22 +190,6 @@
 
                                                         <div class="mt-2 d-flex justify-content-start">
                                                             <div>
-                                                           
-                                                            <!-- <form action="{{ route('razorpay.payment.store') }}" method="POST"> -->
-                                                           
-                                                                <!-- <script src="https://checkout.razorpay.com/v1/checkout.js"
-                                                                    data-key="rzp_test_JOC0wRKpLH1cVW"
-                                                                    id="razorpay-script"
-                                                                    data-name="LVN Schoole"
-                                                                    data-amount="1000" 
-                                                                    data-description="Rozerpay"
-                                                                    data-image="https://www.itsolutionstuff.com/frontTheme/images/logo.png"
-                                                                    data-prefill.name="name"
-                                                                    data-prefill.email="email"
-                                                                    data-theme.color="#ff7529">
-                                                                </script> -->
-                                                            <!-- </form> -->
-                                                            
                                                             <div id="razorpay-button-container"></div>
                                                             </div>
                                                         </div>
@@ -324,7 +308,7 @@
                                     // Function to create the Razorpay instance
                                     function createRazorpayInstance(amount) {
                                         return new Razorpay({
-                                            key: 'rzp_live_83HaVBhlz35Pwg',
+                                            key: '{{ app(\App\Services\PaymentGatewayService::class)->getRazorpayKeyId() }}',
                                             amount: amount * 100, // Amount in paise (convert to the smallest currency unit)
                                             name: 'LVN School',
                                             prefill: {
@@ -443,7 +427,7 @@
                                     // Function to create the Razorpay instance
                                     function createRazorpayInstance(amount) {
                                         return new Razorpay({
-                                            key: 'rzp_live_83HaVBhlz35Pwg',
+                                            key: '{{ app(\App\Services\PaymentGatewayService::class)->getRazorpayKeyId() }}',
                                             amount: amount * 100, // Amount in paise (convert to the smallest currency unit)
                                             name: 'LVN School',
                                             prefill: {

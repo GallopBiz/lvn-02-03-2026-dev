@@ -11,6 +11,7 @@ use App\Models\AccountAnnualDefaulterStudent;
 use DB;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class PublicController extends Controller
 {
@@ -239,29 +240,83 @@ class PublicController extends Controller
 
 	public function getFeeStructure(Request $request)
 	{
-		$scholar_id = $request->input('scholar_id');
+		$scholar_id = trim((string) $request->input('scholar_id', ''));
 
-		// Fetch student details based on scholar_id
-		$student = DB::table('student_registration')->where('scholar_no', $scholar_id)->first();
-        $remainingAmount = $this->getRemainingFees($scholar_id);
-
-		if (!$student) {
-			return back()->with('error', 'Student not found');
+		if ($scholar_id === '' || !preg_match('/^[a-zA-Z0-9_\-\/]+$/', $scholar_id)) {
+			return back()->with('error', 'Please enter a valid Scholar Number');
 		}
 
+		// Fetch student details based on scholar_id (checking dynamic academic connection and mysql)
+		$student = null;
+		$activeConn = 'dynamic';
+		$connections = ['dynamic', 'mysql'];
+
+		foreach ($connections as $conn) {
+			try {
+				$found = DB::connection($conn)->table('student_registration')->where('scholar_no', $scholar_id)->first();
+				if ($found) {
+					$hasDue = DB::connection($conn)->table('generate_duechartstatus')->where('student_id', $found->id)->exists();
+					if ($hasDue || !$student) {
+						$student = $found;
+						$activeConn = $conn;
+						if ($hasDue) {
+							break;
+						}
+					}
+				}
+			} catch (\Throwable $e) {
+				// Ignore connection errors
+			}
+		}
+
+		if (!$student) {
+			return back()->with('error', 'Student not found with Scholar Number: ' . $scholar_id);
+		}
+
+		$remainingAmount = $this->getRemainingFees($scholar_id);
+
 		// Fetch the fee structure
-		$fee_structure = DB::table('generate_duechartstatus')
+		$fee_structure = DB::connection($activeConn)->table('generate_duechartstatus')
 			->where('student_id', $student->id)
 			->get();
 
-		// Decode the fee structure JSON data
-		foreach ($fee_structure as $fee) {
-			$fee->json_data = json_decode($fee->json_str, true);
-			$fee->sub_json_data = json_decode($fee->json_data[0]["json_str"], true);
+		if ($fee_structure->isEmpty()) {
+			$altConn = ($activeConn === 'dynamic') ? 'mysql' : 'dynamic';
+			try {
+				$altDue = DB::connection($altConn)->table('generate_duechartstatus')
+					->where('student_id', $student->id)
+					->get();
+				if (!$altDue->isEmpty()) {
+					$fee_structure = $altDue;
+					$activeConn = $altConn;
+				}
+			} catch (\Throwable $e) {
+				// Ignore
+			}
 		}
 
+		if ($fee_structure->isEmpty()) {
+			return back()->with('error', 'Fee structure / Due chart not generated for this student. Please contact the school accounts office.');
+		}
+
+		// Decode the fee structure JSON data
+		$targetFee = null;
+		foreach ($fee_structure as $feeItem) {
+			$feeItem->json_data = json_decode($feeItem->json_str, true);
+			$subJsonStr = $feeItem->json_data[0]["json_str"] ?? null;
+			$feeItem->sub_json_data = is_string($subJsonStr) ? json_decode($subJsonStr, true) : null;
+			if ($feeItem->sub_json_data && !empty($feeItem->sub_json_data['account_name'])) {
+				$targetFee = $feeItem;
+			}
+		}
+
+		if (!$targetFee) {
+			return back()->with('error', 'Fee structure data is incomplete or invalid for this student. Please contact the school accounts office.');
+		}
+		$fee = $targetFee;
+
         // student old fee receipt challan
-        $feeReceipts = DB::table('feesreceiptchallan')
+        $feeReceipts = DB::connection($activeConn)->table('feesreceiptchallan')
         ->where('student_id',  $student->id)
         ->select('str_json') // Select the 'json_str' column
         ->get();
@@ -437,6 +492,14 @@ class PublicController extends Controller
 
     public function storeFeesBeforePayment(Request $request)
     {
+        $gatewayService = app(\App\Services\PaymentGatewayService::class);
+        if (!$gatewayService->isRazorpayEnabled()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Online fee payment is currently disabled. Please contact the school accounts office.'
+            ], 403);
+        }
+
         // Validate incoming data
         $validated = $request->validate([
             'student_id' => 'required|integer',
@@ -445,85 +508,352 @@ class PublicController extends Controller
     
         $studentId = $validated['student_id'];
         $selectedFees = $validated['fees'];
-        $transactionId = uniqid('txn_', true); // Generate unique transaction ID
-        
-		// add custmo before transaction id for better visibility
-        if($request->has('custom_payment')){
-            $transactionId = "CUSTOM_".$transactionId;
-		}
-        // Loop through selected fees and insert them into the database
-        foreach ($selectedFees as $feeTerm => $feeData) {
-				$selectedFeeTerm = "";
-				if($request->has('custom_payment')){
-					$selectedFeeTerm = $feeTerm;
-				}else{
-					$selectedFeeTerm = $feeData['fee_term'];
-				}
-            DB::table('student_online_fee_payments')->insert([
-                'transaction_id' => $transactionId,
-                'student_id' => $studentId,
-                'fee_term' => $selectedFeeTerm,
-                'fee_account' => $feeData['account_name'],
-                'fees_due' => $feeData['fees'],
-                'allocated_amount' => $feeData['remaining_amount'] ?? $feeData['fees'],
-                'remaining_amount' => 0,
-                'status' => 'pending',
-                'created_at' => now(),
-                'updated_at' => now(),
-                'late_fee' => $feeData['late_fee'],
-                'discount' => $feeData['discount'],
-                'lumsum' => $_POST["lumsum"]
-            ]);
+
+        // Verify student exists
+        $student = DB::table('student_registration')->where('id', $studentId)->first();
+        if (!$student) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Student record not found.'
+            ], 404);
         }
 
-        // Return success response
-        return response()->json(['transaction_id' => $transactionId, 'message' => 'Fees stored successfully'], 200);
+        // Calculate total amount from selected fees
+        $totalAmount = 0.0;
+        foreach ($selectedFees as $feeData) {
+            $totalAmount += floatval($feeData['fees'] ?? 0);
+        }
+
+        if ($totalAmount <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid fee amount. Please select at least one fee term.'
+            ], 422);
+        }
+
+        $transactionId = uniqid('txn_', true); // Generate unique transaction ID
+        
+        // add custom before transaction id for better visibility
+        if ($request->has('custom_payment')) {
+            $transactionId = "CUSTOM_" . $transactionId;
+        }
+
+        // Create Razorpay Order securely on Laravel backend
+        try {
+            $order = $gatewayService->createRazorpayOrder(
+                $totalAmount,
+                $transactionId,
+                [
+                    'scholar_no' => (string) ($student->scholar_no ?? ''),
+                    'student_id' => (string) $studentId,
+                    'transaction_id' => $transactionId,
+                ]
+            );
+        } catch (\Throwable $e) {
+            Log::error('Failed to create Razorpay order for online fees', [
+                'student_id' => $studentId,
+                'amount' => $totalAmount,
+                'error' => $e->getMessage()
+            ]);
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to initiate payment with Razorpay: ' . $e->getMessage()
+            ], 500);
+        }
+
+        $lumsum = $request->input('lumsum', 0);
+        $hasOrderIdColumn = Schema::hasColumn('student_online_fee_payments', 'order_id');
+
+        // Loop through selected fees and insert them into the database atomically
+        DB::beginTransaction();
+        try {
+            foreach ($selectedFees as $feeTerm => $feeData) {
+                $selectedFeeTerm = "";
+                if ($request->has('custom_payment')) {
+                    $selectedFeeTerm = $feeTerm;
+                } else {
+                    $selectedFeeTerm = $feeData['fee_term'] ?? $feeTerm;
+                }
+
+                $insertData = [
+                    'transaction_id' => $transactionId,
+                    'student_id' => $studentId,
+                    'fee_term' => $selectedFeeTerm,
+                    'fee_account' => $feeData['account_name'] ?? '',
+                    'fees_due' => $feeData['fees'] ?? 0,
+                    'allocated_amount' => $feeData['remaining_amount'] ?? $feeData['fees'] ?? 0,
+                    'remaining_amount' => 0,
+                    'status' => 'pending',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                    'late_fee' => $feeData['late_fee'] ?? 0,
+                    'discount' => $feeData['discount'] ?? 0,
+                    'lumsum' => $lumsum
+                ];
+
+                if ($hasOrderIdColumn) {
+                    $insertData['order_id'] = $order['order_id'] ?? null;
+                }
+
+                DB::table('student_online_fee_payments')->insert($insertData);
+            }
+            DB::commit();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Log::error('Failed to store online fee payment records', [
+                'transaction_id' => $transactionId,
+                'error' => $e->getMessage()
+            ]);
+            return response()->json([
+                'success' => false,
+                'message' => 'Database error while preparing payment record.'
+            ], 500);
+        }
+
+        // Return order and public key to frontend
+        return response()->json([
+            'success' => true,
+            'transaction_id' => $transactionId,
+            'order_id' => $order['order_id'],
+            'amount' => $order['amount'], // in paise
+            'key' => $gatewayService->getRazorpayKeyId(),
+            'currency' => $order['currency'] ?? 'INR',
+            'scholar_no' => $student->scholar_no ?? '',
+            'message' => 'Fees stored and payment order created successfully'
+        ], 200);
     }
 
     public function paymentSuccess(Request $request)
     {
         // Validate request data
-        $data = $request->validate([
+        $validated = $request->validate([
             'razorpay_payment_id' => 'required|string',
+            'razorpay_order_id' => 'nullable|string',
+            'razorpay_signature' => 'nullable|string',
             'transaction_id' => 'required|string',
         ]);
-        // check if payment via custom-payment
+
+        $gatewayService = app(\App\Services\PaymentGatewayService::class);
+
+        // Fetch transaction records
+        $paymentRecords = DB::table('student_online_fee_payments')
+            ->where('transaction_id', $validated['transaction_id'])
+            ->get();
+
+        if ($paymentRecords->isEmpty()) {
+            return response()->json(['message' => 'Payment transaction record not found'], 404);
+        }
+
+        $hasOrderIdColumn = Schema::hasColumn('student_online_fee_payments', 'order_id');
+        $orderId = $validated['razorpay_order_id'] ?? ($paymentRecords->first()->order_id ?? null);
+
+        // 1. Verify Signature if order_id and signature provided
+        if (!empty($orderId) && !empty($validated['razorpay_signature'])) {
+            $isSignatureValid = $gatewayService->verifyPaymentSignature(
+                $orderId,
+                $validated['razorpay_payment_id'],
+                $validated['razorpay_signature']
+            );
+
+            if (!$isSignatureValid) {
+                Log::warning('Razorpay payment signature verification failed', [
+                    'transaction_id' => $validated['transaction_id'],
+                    'payment_id' => $validated['razorpay_payment_id'],
+                    'order_id' => $orderId,
+                ]);
+                return response()->json(['message' => 'Payment signature verification failed. Untrusted payment.'], 400);
+            }
+        }
+
+        // 2. Verify with Razorpay API (status must be captured or authorized)
+        $paymentDetails = $gatewayService->fetchPaymentDetails($validated['razorpay_payment_id']);
+        if ($paymentDetails) {
+            $paymentStatus = $paymentDetails['status'] ?? '';
+
+            // Auto-capture payment if authorized but not yet captured
+            if ($paymentStatus === 'authorized') {
+                $amountToCapture = (int) ($paymentDetails['amount'] ?? 0);
+                if ($amountToCapture > 0) {
+                    $captureResponse = $gatewayService->capturePayment($validated['razorpay_payment_id'], $amountToCapture);
+                    if ($captureResponse && isset($captureResponse['status'])) {
+                        $paymentStatus = $captureResponse['status'];
+                    }
+                }
+            }
+
+            if (!in_array($paymentStatus, ['captured', 'authorized'])) {
+                Log::warning('Razorpay payment status is not successful', [
+                    'payment_id' => $validated['razorpay_payment_id'],
+                    'status' => $paymentStatus,
+                ]);
+                return response()->json(['message' => "Payment is {$paymentStatus}, not completed."], 400);
+            }
+
+            // Verify order ID matches if order exists in payment details
+            if (!empty($paymentDetails['order_id']) && !empty($orderId) && $paymentDetails['order_id'] !== $orderId) {
+                Log::warning('Razorpay order_id mismatch with payment details', [
+                    'expected' => $orderId,
+                    'got' => $paymentDetails['order_id'],
+                ]);
+                return response()->json(['message' => 'Order ID mismatch for this payment.'], 400);
+            }
+        }
+
+        // 3. Idempotency Check
+        $expectedOldFeeRecNo = $validated['transaction_id'] . '__' . $validated['razorpay_payment_id'];
+        $receiptAlreadyExists = DB::table('feesreceiptchallan')
+            ->where('old_fee_rec_no', $expectedOldFeeRecNo)
+            ->exists();
+
+        $alreadyMarkedPaid = $paymentRecords->every(fn($r) => $r->status === 'paid');
+        if ($alreadyMarkedPaid && $receiptAlreadyExists) {
+            return response()->json(['message' => 'Payment already verified and updated successfully'], 200);
+        }
+
+        // Check if payment via custom-payment
         $head_wise_payment = true;
-        if($request->has('custom_payment')){
+        if ($request->has('custom_payment') || str_starts_with($validated['transaction_id'], 'CUSTOM_')) {
             $head_wise_payment = false;
         }
+
         try {
-            // Update payment status in the database
-            DB::table('student_online_fee_payments')
-                ->where('transaction_id', $data['transaction_id'])
-                ->update([
+            DB::transaction(function() use ($validated, $orderId, $head_wise_payment, $receiptAlreadyExists, $hasOrderIdColumn) {
+                $updateData = [
                     'status' => 'paid',
                     'payment_date' => now(),
                     'updated_at' => now(),
-                    'payment_gateway_transaction_id'=> $data['razorpay_payment_id']
-                ]);
-                
-            if($head_wise_payment){
-                $this->storeFeeReceiptChallanDetails($data['razorpay_payment_id'], $data['transaction_id']);
-            }
-            $payment = DB::table('student_online_fee_payments')
-                ->where('transaction_id', $transaction_id)
-                ->first();
+                    'payment_gateway_transaction_id' => $validated['razorpay_payment_id'],
+                ];
+                if ($hasOrderIdColumn) {
+                    $updateData['order_id'] = $orderId;
+                }
 
-            if (!$payment) {
-                return response()->json(['error' => 'Payment not found'], 404);
-            }
+                // Update payment status in the database
+                DB::table('student_online_fee_payments')
+                    ->where('transaction_id', $validated['transaction_id'])
+                    ->update($updateData);
+                    
+                if ($head_wise_payment && !$receiptAlreadyExists) {
+                    $this->storeFeeReceiptChallanDetails($validated['razorpay_payment_id'], $validated['transaction_id']);
+                }
 
-            $student_id = $payment->student_id ?? null;
+                $payment = DB::table('student_online_fee_payments')
+                    ->where('transaction_id', $validated['transaction_id'])
+                    ->first();
 
-            if ($student_id) {
-                $this->updateOrInsertExemption($student_id, 'TUITION FEES');
-            }
+                if ($payment && !empty($payment->student_id)) {
+                    $this->updateOrInsertExemption($payment->student_id, 'TUITION FEES');
+                }
+            });
+
             return response()->json(['message' => 'Payment verified and updated successfully'], 200);
-        } catch (\Exception $e) {
-            return response()->json(['message' => 'Payment verification failed', 'error' => $e->getMessage(),  // This gives the error message
-            'trace' => $e->getTraceAsString()], 500);
+        } catch (\Throwable $e) {
+            Log::error('Payment verification failed in paymentSuccess', [
+                'transaction_id' => $validated['transaction_id'],
+                'payment_id' => $validated['razorpay_payment_id'],
+                'error' => $e->getMessage(),
+            ]);
+            return response()->json([
+                'message' => 'Payment verification failed',
+                'error' => $e->getMessage()
+            ], 500);
         }
+    }
+
+    /**
+     * Handle incoming webhooks from Razorpay securely.
+     */
+    public function razorpayWebhook(Request $request)
+    {
+        $rawPayload = $request->getContent();
+        $signature = $request->header('X-Razorpay-Signature');
+
+        if (empty($signature) || empty($rawPayload)) {
+            Log::warning('Razorpay webhook called without signature or payload');
+            return response()->json(['error' => 'Missing signature or payload'], 400);
+        }
+
+        $gatewayService = app(\App\Services\PaymentGatewayService::class);
+        if (!$gatewayService->verifyWebhookSignature($rawPayload, $signature)) {
+            Log::warning('Razorpay webhook signature verification failed');
+            return response()->json(['error' => 'Invalid webhook signature'], 400);
+        }
+
+        $event = json_decode($rawPayload, true);
+        if (!$event || !isset($event['event'])) {
+            return response()->json(['error' => 'Invalid JSON payload'], 400);
+        }
+
+        $eventType = $event['event'];
+        Log::info("Razorpay webhook event received: {$eventType}");
+
+        // Handle payment.captured, order.paid, or payment.authorized
+        if (in_array($eventType, ['payment.captured', 'order.paid', 'payment.authorized'])) {
+            $paymentEntity = $event['payload']['payment']['entity'] ?? null;
+            if ($paymentEntity) {
+                $paymentId = $paymentEntity['id'] ?? null;
+                $orderId = $paymentEntity['order_id'] ?? null;
+                $notes = $paymentEntity['notes'] ?? [];
+                $transactionId = $notes['transaction_id'] ?? null;
+
+                // Auto-capture if still in authorized status
+                if (($paymentEntity['status'] ?? '') === 'authorized' && !empty($paymentEntity['amount'])) {
+                    $gatewayService->capturePayment($paymentId, (int) $paymentEntity['amount']);
+                }
+
+                $hasOrderIdColumn = Schema::hasColumn('student_online_fee_payments', 'order_id');
+
+                if (!$transactionId && $orderId && $hasOrderIdColumn) {
+                    $record = DB::table('student_online_fee_payments')
+                        ->where('order_id', $orderId)
+                        ->first();
+                    if ($record) {
+                        $transactionId = $record->transaction_id;
+                    }
+                }
+
+                if ($transactionId && $paymentId) {
+                    $expectedOldFeeRecNo = $transactionId . '__' . $paymentId;
+                    $receiptAlreadyExists = DB::table('feesreceiptchallan')
+                        ->where('old_fee_rec_no', $expectedOldFeeRecNo)
+                        ->exists();
+
+                    $headWise = !str_starts_with($transactionId, 'CUSTOM_');
+
+                    DB::transaction(function() use ($transactionId, $paymentId, $orderId, $headWise, $receiptAlreadyExists, $hasOrderIdColumn) {
+                        $updateData = [
+                            'status' => 'paid',
+                            'payment_date' => now(),
+                            'updated_at' => now(),
+                            'payment_gateway_transaction_id' => $paymentId,
+                        ];
+                        if ($hasOrderIdColumn) {
+                            $updateData['order_id'] = $orderId;
+                        }
+
+                        DB::table('student_online_fee_payments')
+                            ->where('transaction_id', $transactionId)
+                            ->update($updateData);
+
+                        if ($headWise && !$receiptAlreadyExists) {
+                            $this->storeFeeReceiptChallanDetails($paymentId, $transactionId);
+                        }
+
+                        $payment = DB::table('student_online_fee_payments')
+                            ->where('transaction_id', $transactionId)
+                            ->first();
+
+                        if ($payment && !empty($payment->student_id)) {
+                            $this->updateOrInsertExemption($payment->student_id, 'TUITION FEES');
+                        }
+                    });
+
+                    Log::info("Razorpay webhook processed successfully for transaction: {$transactionId}");
+                }
+            }
+        }
+
+        return response()->json(['status' => 'processed'], 200);
     }
 	
 	/**
@@ -700,6 +1030,11 @@ class PublicController extends Controller
         )
         ->get();
 
+        if ($paymentData->isEmpty()) {
+            Log::warning("No paid records found for transaction: {$transactionId} in storeFeeReceiptChallanDetails");
+            return false;
+        }
+
         // Prepare data arrays
         $head_name = [];
         $head_due_amount = [];
@@ -863,26 +1198,74 @@ class PublicController extends Controller
         // $student = false;
         // $fee_final_data = false;
         if($scholar_id!=""){
-            // Fetch student details based on scholar_id
-            $student = DB::table('student_registration')->where('scholar_no', $scholar_id)->first();
+            $student = null;
+            $activeConn = 'dynamic';
+            $connections = ['dynamic', 'mysql'];
+
+            foreach ($connections as $conn) {
+                try {
+                    $found = DB::connection($conn)->table('student_registration')->where('scholar_no', $scholar_id)->first();
+                    if ($found) {
+                        $hasDue = DB::connection($conn)->table('generate_duechartstatus')->where('student_id', $found->id)->exists();
+                        if ($hasDue || !$student) {
+                            $student = $found;
+                            $activeConn = $conn;
+                            if ($hasDue) {
+                                break;
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    // Ignore connection errors
+                }
+            }
 
             if (!$student) {
-                return back()->with('error', 'Student not found');
+                return back()->with('error', 'Student not found with Scholar Number: ' . $scholar_id);
             }
 
             // Fetch the fee structure
-            $fee_structure = DB::table('generate_duechartstatus')
+            $fee_structure = DB::connection($activeConn)->table('generate_duechartstatus')
                 ->where('student_id', $student->id)
                 ->get();
 
-            // Decode the fee structure JSON data
-            foreach ($fee_structure as $fee) {
-                $fee->json_data = json_decode($fee->json_str, true);
-                $fee->sub_json_data = json_decode($fee->json_data[0]["json_str"], true);
+            if ($fee_structure->isEmpty()) {
+                $altConn = ($activeConn === 'dynamic') ? 'mysql' : 'dynamic';
+                try {
+                    $altDue = DB::connection($altConn)->table('generate_duechartstatus')
+                        ->where('student_id', $student->id)
+                        ->get();
+                    if (!$altDue->isEmpty()) {
+                        $fee_structure = $altDue;
+                        $activeConn = $altConn;
+                    }
+                } catch (\Throwable $e) {
+                    // Ignore
+                }
             }
 
+            if ($fee_structure->isEmpty()) {
+                return back()->with('error', 'Fee structure / Due chart not generated for this student. Please contact the school accounts office.');
+            }
+
+            // Decode the fee structure JSON data
+            $targetFee = null;
+            foreach ($fee_structure as $feeItem) {
+                $feeItem->json_data = json_decode($feeItem->json_str, true);
+                $subJsonStr = $feeItem->json_data[0]["json_str"] ?? null;
+                $feeItem->sub_json_data = is_string($subJsonStr) ? json_decode($subJsonStr, true) : null;
+                if ($feeItem->sub_json_data && !empty($feeItem->sub_json_data['account_name'])) {
+                    $targetFee = $feeItem;
+                }
+            }
+
+            if (!$targetFee) {
+                return back()->with('error', 'Fee structure data is incomplete or invalid for this student. Please contact the school accounts office.');
+            }
+            $fee = $targetFee;
+
             // student old fee receipt challan
-            $feeReceipts = DB::table('feesreceiptchallan')
+            $feeReceipts = DB::connection($activeConn)->table('feesreceiptchallan')
             ->where('student_id',  $student->id)
             ->select('str_json') // Select the 'json_str' column
             ->get();

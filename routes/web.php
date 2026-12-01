@@ -148,6 +148,7 @@ use App\Http\Controllers\Academic\ResultAnalysisController;
 use App\Http\Controllers\Academic\TeacherRemarkEntryController;
 use App\Http\Controllers\Academic\AttendanceController as AcademicAttendanceController;
 use App\Http\Controllers\Academic\ManualAttendanceController as AcademicManualAttendanceController;
+use App\Http\Controllers\backend\PaymentGatewaySettingsController;
 // Remove any duplicate use statement for SeatingArrangementController below this line
 
 // use App\Http\Controllers\FormController;
@@ -167,17 +168,22 @@ use App\Http\Controllers\Academic\ManualAttendanceController as AcademicManualAt
 // Route::get('/public-page', 'PublicController@index')->name('public.page');
 // commented to check if it wrks on my system
 Route::get('/custom-payment', [PublicController::class,'customPayment'])->name('fee-structure.custom_payment');
-Route::get('/public-page', [PublicController::class,'index']);
 Route::get('/get-student-details', [PublicController::class, 'getStudentDetails'])->name('getStudentDetails');
 Route::post('save_feesreceipt_challan_public', [FeesreceiptchallanController::class, 'save_feesreceipt_challan_public']);
 Route::get('/pay-page', [PublicController::class,'indexpay']);
 
 Route::get('/fee-structure', [PublicController::class, 'studentFeesDetails'])->name('fee-structure.index');
-Route::post('/public-page', [PublicController::class, 'getFeeStructure'])->name('fee-structure.search');
-Route::post('/store-fees-before-payment', [PublicController::class, 'storeFeesBeforePayment'])->name('store-fees-before-payment');
-Route::post('/payment-success', [PublicController::class, 'paymentSuccess'])->name('payment.success');
 Route::get('/thank-you', [PublicController::class, 'thankYouPage'])->name('thank-you-page');
 Route::post('/store-transaction-id', [PublicController::class, 'storeTransactionId'])->name('store-transaction-id');
+Route::post('/razorpay/webhook', [PublicController::class, 'razorpayWebhook'])->name('razorpay.webhook');
+
+// Rate-limited public payment workflow endpoints
+Route::middleware(['throttle:60,1'])->group(function() {
+    Route::get('/public-page', [PublicController::class,'index']);
+    Route::post('/public-page', [PublicController::class, 'getFeeStructure'])->name('fee-structure.search');
+    Route::post('/store-fees-before-payment', [PublicController::class, 'storeFeesBeforePayment'])->name('store-fees-before-payment');
+    Route::post('/payment-success', [PublicController::class, 'paymentSuccess'])->name('payment.success');
+});
 
 
 Route::get('/scholer-payments', [Fees_Onlyparents_Controller::class, 'index']);
@@ -325,6 +331,10 @@ Route::group(['middleware' => ['auth', 'admin']], function() {
     Route::post('store-permission', [UserPermissionController::class, 'store_permission'])->name('store-permission');
     Route::get('view-permission/{id}', [UserPermissionController::class, 'view'])->name('view-permission');
     Route::get('delete-permission/{id}', [UserPermissionController::class, 'bs_soft_delete']);
+
+    // Payment Gateway Settings (Admin Only)
+    Route::get('payment-gateway-settings', [PaymentGatewaySettingsController::class, 'index'])->name('payment-gateway-settings');
+    Route::post('payment-gateway-settings/razorpay', [PaymentGatewaySettingsController::class, 'updateRazorpay'])->name('payment-gateway-settings.razorpay');
 });
 
 Route::group(['middleware' => ['auth', 'check.permission']], function() {

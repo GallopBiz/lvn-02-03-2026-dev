@@ -437,16 +437,18 @@
 
 
     <script>
-        function createRazorpayInstance(amount,transaction_id) {
+        function createRazorpayInstance(amount, transaction_id, order_id, key) {
                 if(amount<=0){
                     alert("Please select Term/Fee");
+                    return;
                 }
                 var scholar_id = jQuery("#scholar_id").val();
                 return new Razorpay({
-                    key: 'rzp_live_83HaVBhlz35Pwg', 
-					//key: 'rzp_test_JOC0wRKpLH1cVW',
-                    amount: amount * 100, // Amount in paise (convert to the smallest currency unit)
+                    key: key, 
+                    amount: Math.round(amount * 100), // Amount in paise
+                    currency: 'INR',
                     name: 'LVN School',
+                    order_id: order_id,
                     notes: {
                         "scholar_no": scholar_id,
                         "transaction_id": transaction_id
@@ -458,7 +460,7 @@
 						upi: true
 					},
                     prefill: {
-                        name: 'name'
+                        name: 'Parent'
                         , email: ''
                     }
                     , handler: function(response) {
@@ -479,7 +481,8 @@
                                 window.location.href = '/thank-you?txn_id='+transaction_id;
                             },
                             error: function (xhr) {
-                                alert('Payment verification failed!');
+                                var msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Payment verification failed!';
+                                alert(msg);
                             }
                         });
                     }
@@ -557,11 +560,14 @@
                     },
                     success: function(response) {
                         // Optionally redirect to the payment gateway
-                        rzp = createRazorpayInstance(final_amount,response.transaction_id);
-                        rzp.open();
+                        rzp = createRazorpayInstance(final_amount, response.transaction_id, response.order_id, response.key);
+                        if (rzp) {
+                            rzp.open();
+                        }
                     },
                     error: function(response) {
-                        alert('Error: ' + response.responseJSON.message);
+                        var msg = (response.responseJSON && response.responseJSON.message) ? response.responseJSON.message : 'An error occurred while creating order.';
+                        alert('Error: ' + msg);
                     }
                 });
             });

@@ -287,7 +287,7 @@
                                     // Function to create the Razorpay instance
                                     function createRazorpayInstance(amount) {
                                         return new Razorpay({
-                                            key: 'rzp_test_JOC0wRKpLH1cVW',
+                                            key: '{{ app(\App\Services\PaymentGatewayService::class)->getRazorpayKeyId() }}',
                                             amount: amount * 100, // Amount in paise (convert to the smallest currency unit)
                                             name: 'LVN Schoole',
                                             prefill: {

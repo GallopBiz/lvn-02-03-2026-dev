@@ -13,6 +13,7 @@ class VerifyCsrfToken extends Middleware
      */
     protected $except = [
         //
-        'search-scholer-payments', 'search-due-fee-student'
+        'search-scholer-payments', 'search-due-fee-student',
+        'razorpay/webhook'
     ];
 }

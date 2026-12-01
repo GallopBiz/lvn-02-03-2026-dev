@@ -390,6 +390,7 @@ return [
             [ 'title' => 'Users', 'route' => 'users', 'roles' => ['Admin'] ],
             [ 'title' => 'Roles', 'route' => 'roles', 'roles' => ['Admin'] ],
             [ 'title' => 'Permission', 'route' => 'permission', 'roles' => ['Admin'] ],
+            [ 'title' => 'Payment Gateway Settings', 'route' => 'payment-gateway-settings', 'roles' => ['Admin'] ],
             [ 'title' => 'My profile', 'route' => 'staff/change-password', 'roles' => ['Admin'] ],
         ],
     ],

@@ -12,11 +12,15 @@ use Illuminate\Support\Facades\Config;
 
 class StudentOnlineFeesController extends Controller
 {
-    private $razorpayKeyId = 'rzp_live_83HaVBhlz35Pwg'; // Replace with your Razorpay API key
-    private $razorpayKeySecret = '81113lplAmdz5GLlAWnKzirA'; // Replace with your Razorpay API secret
+    private $razorpayKeyId;
+    private $razorpayKeySecret;
 	
 	public function __construct(Request $request)
     {
+        $gatewayService = app(\App\Services\PaymentGatewayService::class);
+        $this->razorpayKeyId = $gatewayService->getRazorpayKeyId();
+        $this->razorpayKeySecret = $gatewayService->getRazorpayKeySecret();
+
         if (isset($_COOKIE['selectedYear'])) {
             $selectedYear = $_COOKIE['selectedYear'];
             // Now you can use $selectedYear in your PHP code
@@ -284,8 +288,8 @@ class StudentOnlineFeesController extends Controller
 			$toTimestamp = strtotime($toDate);
 
 			// Define Razorpay API credentials
-			$apiKey = 'rzp_live_83HaVBhlz35Pwg'; // Replace with your Razorpay API key
-			$apiSecret = '81113lplAmdz5GLlAWnKzirA'; // Replace with your Razorpay API secret
+			$apiKey = $this->razorpayKeyId;
+			$apiSecret = $this->razorpayKeySecret;
 
 			// Razorpay API endpoint for fetching settlements
 			$endpoint = "https://api.razorpay.com/v1/settlements?from={$fromTimestamp}&to={$toTimestamp}";
