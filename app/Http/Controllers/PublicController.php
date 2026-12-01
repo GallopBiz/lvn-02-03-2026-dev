@@ -487,8 +487,98 @@ class PublicController extends Controller
             }
         }
         
-        return view('fee_structure.index', compact( 'fee_structure', 'student','fee_final_data','remainingAmount','record_found_feesreciept_challan','lum_checked'));
+        return view('fee_structure.index', compact('fee_structure', 'student', 'fee_final_data', 'remainingAmount', 'record_found_feesreciept_challan', 'lum_checked', 'activeConn'));
 	}
+
+    /**
+     * Resolve student record and database connection (checking preferred connection, dynamic academic DB, and mysql).
+     *
+     * @return array{0: object|null, 1: string}
+     */
+    private function resolveStudentConnection(int $studentId, ?string $preferredConn = null): array
+    {
+        $connections = ['dynamic', 'mysql'];
+        if (in_array($preferredConn, $connections, true)) {
+            $connections = array_values(array_unique([$preferredConn, 'dynamic', 'mysql']));
+        }
+
+        $student = null;
+        $activeConn = $connections[0];
+
+        foreach ($connections as $conn) {
+            try {
+                $found = DB::connection($conn)->table('student_registration')->where('id', $studentId)->first();
+                if ($found) {
+                    if ($preferredConn && $conn === $preferredConn) {
+                        return [$found, $conn];
+                    }
+                    $hasDue = DB::connection($conn)->table('generate_duechartstatus')->where('student_id', $studentId)->exists();
+                    if ($hasDue || !$student) {
+                        $student = $found;
+                        $activeConn = $conn;
+                        if ($hasDue) {
+                            break;
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Ignore connection errors and check next connection
+            }
+        }
+
+        return [$student, $activeConn];
+    }
+
+    /**
+     * Resolve payment records for a transaction ID and its database connection.
+     *
+     * @return array{0: \Illuminate\Support\Collection, 1: string}
+     */
+    private function resolveTransactionConnection(string $transactionId): array
+    {
+        foreach (['dynamic', 'mysql'] as $conn) {
+            try {
+                $records = DB::connection($conn)
+                    ->table('student_online_fee_payments')
+                    ->where('transaction_id', $transactionId)
+                    ->get();
+                if ($records->isNotEmpty()) {
+                    return [$records, $conn];
+                }
+            } catch (\Throwable $e) {
+                // Ignore connection errors
+            }
+        }
+
+        return [collect(), 'mysql'];
+    }
+
+    /**
+     * Resolve a transaction record by Razorpay order ID and its database connection.
+     *
+     * @return array{0: object|null, 1: string}
+     */
+    private function resolveOrderConnection(string $orderId): array
+    {
+        foreach (['dynamic', 'mysql'] as $conn) {
+            try {
+                if (!Schema::connection($conn)->hasColumn('student_online_fee_payments', 'order_id')) {
+                    continue;
+                }
+                $record = DB::connection($conn)
+                    ->table('student_online_fee_payments')
+                    ->where('order_id', $orderId)
+                    ->first();
+                if ($record) {
+                    return [$record, $conn];
+                }
+            } catch (\Throwable $e) {
+                // Ignore connection errors
+            }
+        }
+
+        return [null, 'mysql'];
+    }
 
     public function storeFeesBeforePayment(Request $request)
     {
@@ -509,8 +599,10 @@ class PublicController extends Controller
         $studentId = $validated['student_id'];
         $selectedFees = $validated['fees'];
 
-        // Verify student exists
-        $student = DB::table('student_registration')->where('id', $studentId)->first();
+        // Verify student exists across dynamic/mysql connections
+        $preferredConn = $request->input('db_conn');
+        $preferredConn = in_array($preferredConn, ['dynamic', 'mysql'], true) ? $preferredConn : null;
+        [$student, $activeConn] = $this->resolveStudentConnection((int) $studentId, $preferredConn);
         if (!$student) {
             return response()->json([
                 'success' => false,
@@ -562,10 +654,11 @@ class PublicController extends Controller
         }
 
         $lumsum = $request->input('lumsum', 0);
-        $hasOrderIdColumn = Schema::hasColumn('student_online_fee_payments', 'order_id');
+        $hasOrderIdColumn = Schema::connection($activeConn)->hasColumn('student_online_fee_payments', 'order_id');
 
         // Loop through selected fees and insert them into the database atomically
-        DB::beginTransaction();
+        $dbConn = DB::connection($activeConn);
+        $dbConn->beginTransaction();
         try {
             foreach ($selectedFees as $feeTerm => $feeData) {
                 $selectedFeeTerm = "";
@@ -595,11 +688,11 @@ class PublicController extends Controller
                     $insertData['order_id'] = $order['order_id'] ?? null;
                 }
 
-                DB::table('student_online_fee_payments')->insert($insertData);
+                $dbConn->table('student_online_fee_payments')->insert($insertData);
             }
-            DB::commit();
+            $dbConn->commit();
         } catch (\Throwable $e) {
-            DB::rollBack();
+            $dbConn->rollBack();
             Log::error('Failed to store online fee payment records', [
                 'transaction_id' => $transactionId,
                 'error' => $e->getMessage()
@@ -635,16 +728,14 @@ class PublicController extends Controller
 
         $gatewayService = app(\App\Services\PaymentGatewayService::class);
 
-        // Fetch transaction records
-        $paymentRecords = DB::table('student_online_fee_payments')
-            ->where('transaction_id', $validated['transaction_id'])
-            ->get();
+        // Fetch transaction records across connections
+        [$paymentRecords, $activeConn] = $this->resolveTransactionConnection($validated['transaction_id']);
 
         if ($paymentRecords->isEmpty()) {
             return response()->json(['message' => 'Payment transaction record not found'], 404);
         }
 
-        $hasOrderIdColumn = Schema::hasColumn('student_online_fee_payments', 'order_id');
+        $hasOrderIdColumn = Schema::connection($activeConn)->hasColumn('student_online_fee_payments', 'order_id');
         $orderId = $validated['razorpay_order_id'] ?? ($paymentRecords->first()->order_id ?? null);
 
         // 1. Verify Signature if order_id and signature provided
@@ -701,7 +792,7 @@ class PublicController extends Controller
 
         // 3. Idempotency Check
         $expectedOldFeeRecNo = $validated['transaction_id'] . '__' . $validated['razorpay_payment_id'];
-        $receiptAlreadyExists = DB::table('feesreceiptchallan')
+        $receiptAlreadyExists = DB::connection($activeConn)->table('feesreceiptchallan')
             ->where('old_fee_rec_no', $expectedOldFeeRecNo)
             ->exists();
 
@@ -717,7 +808,7 @@ class PublicController extends Controller
         }
 
         try {
-            DB::transaction(function() use ($validated, $orderId, $head_wise_payment, $receiptAlreadyExists, $hasOrderIdColumn) {
+            DB::connection($activeConn)->transaction(function() use ($validated, $orderId, $head_wise_payment, $receiptAlreadyExists, $hasOrderIdColumn, $activeConn) {
                 $updateData = [
                     'status' => 'paid',
                     'payment_date' => now(),
@@ -729,20 +820,20 @@ class PublicController extends Controller
                 }
 
                 // Update payment status in the database
-                DB::table('student_online_fee_payments')
+                DB::connection($activeConn)->table('student_online_fee_payments')
                     ->where('transaction_id', $validated['transaction_id'])
                     ->update($updateData);
                     
                 if ($head_wise_payment && !$receiptAlreadyExists) {
-                    $this->storeFeeReceiptChallanDetails($validated['razorpay_payment_id'], $validated['transaction_id']);
+                    $this->storeFeeReceiptChallanDetails($validated['razorpay_payment_id'], $validated['transaction_id'], $activeConn);
                 }
 
-                $payment = DB::table('student_online_fee_payments')
+                $payment = DB::connection($activeConn)->table('student_online_fee_payments')
                     ->where('transaction_id', $validated['transaction_id'])
                     ->first();
 
                 if ($payment && !empty($payment->student_id)) {
-                    $this->updateOrInsertExemption($payment->student_id, 'TUITION FEES');
+                    $this->updateOrInsertExemption($payment->student_id, 'TUITION FEES', $activeConn);
                 }
             });
 
@@ -801,26 +892,27 @@ class PublicController extends Controller
                     $gatewayService->capturePayment($paymentId, (int) $paymentEntity['amount']);
                 }
 
-                $hasOrderIdColumn = Schema::hasColumn('student_online_fee_payments', 'order_id');
-
-                if (!$transactionId && $orderId && $hasOrderIdColumn) {
-                    $record = DB::table('student_online_fee_payments')
-                        ->where('order_id', $orderId)
-                        ->first();
+                $activeConn = 'mysql';
+                if ($transactionId) {
+                    [$txRecords, $activeConn] = $this->resolveTransactionConnection($transactionId);
+                } elseif ($orderId) {
+                    [$record, $activeConn] = $this->resolveOrderConnection($orderId);
                     if ($record) {
                         $transactionId = $record->transaction_id;
                     }
                 }
 
+                $hasOrderIdColumn = Schema::connection($activeConn)->hasColumn('student_online_fee_payments', 'order_id');
+
                 if ($transactionId && $paymentId) {
                     $expectedOldFeeRecNo = $transactionId . '__' . $paymentId;
-                    $receiptAlreadyExists = DB::table('feesreceiptchallan')
+                    $receiptAlreadyExists = DB::connection($activeConn)->table('feesreceiptchallan')
                         ->where('old_fee_rec_no', $expectedOldFeeRecNo)
                         ->exists();
 
                     $headWise = !str_starts_with($transactionId, 'CUSTOM_');
 
-                    DB::transaction(function() use ($transactionId, $paymentId, $orderId, $headWise, $receiptAlreadyExists, $hasOrderIdColumn) {
+                    DB::connection($activeConn)->transaction(function() use ($transactionId, $paymentId, $orderId, $headWise, $receiptAlreadyExists, $hasOrderIdColumn, $activeConn) {
                         $updateData = [
                             'status' => 'paid',
                             'payment_date' => now(),
@@ -831,20 +923,20 @@ class PublicController extends Controller
                             $updateData['order_id'] = $orderId;
                         }
 
-                        DB::table('student_online_fee_payments')
+                        DB::connection($activeConn)->table('student_online_fee_payments')
                             ->where('transaction_id', $transactionId)
                             ->update($updateData);
 
                         if ($headWise && !$receiptAlreadyExists) {
-                            $this->storeFeeReceiptChallanDetails($paymentId, $transactionId);
+                            $this->storeFeeReceiptChallanDetails($paymentId, $transactionId, $activeConn);
                         }
 
-                        $payment = DB::table('student_online_fee_payments')
+                        $payment = DB::connection($activeConn)->table('student_online_fee_payments')
                             ->where('transaction_id', $transactionId)
                             ->first();
 
                         if ($payment && !empty($payment->student_id)) {
-                            $this->updateOrInsertExemption($payment->student_id, 'TUITION FEES');
+                            $this->updateOrInsertExemption($payment->student_id, 'TUITION FEES', $activeConn);
                         }
                     });
 
@@ -960,9 +1052,9 @@ class PublicController extends Controller
     }
 
 
-    private function updateOrInsertExemption($student_id, $head_name)
+    private function updateOrInsertExemption($student_id, $head_name, string $conn = 'mysql')
     {
-        $student_detail = DB::table('student_registration')
+        $student_detail = DB::connection($conn)->table('student_registration')
             ->where('id', $student_id)
             ->first();
 
@@ -976,14 +1068,14 @@ class PublicController extends Controller
             return false; // scholar_no missing
         }
 
-        $existing = DB::table('student_fees_exempted')
+        $existing = DB::connection($conn)->table('student_fees_exempted')
             ->where('scholar_no', $scholar_no)
             ->where('head_name', $head_name)
             ->first();
 
         if ($existing) {
             // Update existing row
-            DB::table('student_fees_exempted')
+            DB::connection($conn)->table('student_fees_exempted')
                 ->where('student_id', $existing->student_id)
                 ->update([
                     'lum' => 1,
@@ -991,7 +1083,7 @@ class PublicController extends Controller
                 ]);
         } else {
             // Insert new row
-            DB::table('student_fees_exempted')->insert([
+            DB::connection($conn)->table('student_fees_exempted')->insert([
                 'student_id' => $student_id,
                 'scholar_no' => $scholar_no,
                 'head_name' => $head_name,
@@ -1003,7 +1095,7 @@ class PublicController extends Controller
         return true;
     }
 
-    public function storeFeeReceiptChallanDetails($razorpay_payment_id, $transactionId)
+    public function storeFeeReceiptChallanDetails($razorpay_payment_id, $transactionId, string $conn = 'mysql')
     {
         $termDueDate = array(
             "1st" => array("to_date"=>"01-04-2025","due_upto"=>"05-05-2025"),
@@ -1012,7 +1104,7 @@ class PublicController extends Controller
             "4th" => array("to_date"=>"01-01-2026","due_upto"=>"05-02-2026"),
         );
         // Fetch the payment details for the successful transaction
-        $paymentData = DB::table('student_online_fee_payments')
+        $paymentData = DB::connection($conn)->table('student_online_fee_payments')
         ->join('student_registration', 'student_online_fee_payments.student_id', '=', 'student_registration.id')
         ->where('student_online_fee_payments.transaction_id', $transactionId)
         ->where('student_online_fee_payments.status', 'paid') // Only fetch successful payments
@@ -1055,8 +1147,8 @@ class PublicController extends Controller
             $head_due_amount[] = $due_amount;
             $head_rec_amount[] = $rec_amount;
             $term_str[] = $payment->fee_term;
-            $head_to_date[] = $termDueDate[$payment->fee_term]["to_date"];
-            $head_due_date[] = $termDueDate[$payment->fee_term]["due_upto"];
+            $head_to_date[] = $termDueDate[$payment->fee_term]["to_date"] ?? "";
+            $head_due_date[] = $termDueDate[$payment->fee_term]["due_upto"] ?? "";
             
             if($payment->late_fee>0){
             $head_name[] = "LATE FEES";
@@ -1115,7 +1207,7 @@ class PublicController extends Controller
             'str_json' => json_encode($json),
             'old_fee_rec_no' => $transactionId."__".$razorpay_payment_id, // Customize based on your schema
         ];
-        $status = $this->insertChallanRecord($data);
+        $status = $this->insertChallanRecord($data, $conn);
         // Save or return $data for further processing
         // Example: return the $data to the view or pass it to another method
         if($status){
@@ -1125,7 +1217,7 @@ class PublicController extends Controller
     }
 
 
-    public function insertChallanRecord(array $data)
+    public function insertChallanRecord(array $data, string $conn = 'mysql')
     {
         // Get the column names (keys of the $data array)
         $columns = implode(", ", array_keys($data));
@@ -1141,7 +1233,7 @@ class PublicController extends Controller
 
         // Execute the SQL insert using the DB facade
         try {
-            DB::insert($sql, $values);
+            DB::connection($conn)->insert($sql, $values);
             return true; // Return true on successful insertion
         } catch (\Exception $e) {
             // Return false if there was an error
@@ -1401,7 +1493,7 @@ class PublicController extends Controller
                     $fee_final_data[$fee['fee_head']."_".$fee['term_number']]["remaining_amount"] = $fee['remaining_amount'];
                 }
             }
-            return view('fee_structure.custom-payment', compact( 'fee_structure', 'student','fee_final_data'));
+            return view('fee_structure.custom-payment', compact('fee_structure', 'student', 'fee_final_data', 'activeConn'));
         }
         return view('fee_structure.custom-payment');
     }
@@ -1413,21 +1505,24 @@ class PublicController extends Controller
         if (!$transactionId) {
             return redirect()->route('fee-structure.index')->with('error', 'Transaction ID not found');
         }
-    
+
+        [, $activeConn] = $this->resolveTransactionConnection($transactionId);
+
         // Fetch payment details from the database
-        $paymentDetails = DB::table('student_online_fee_payments')
+        $paymentDetails = DB::connection($activeConn)->table('student_online_fee_payments')
             ->join('student_registration', 'student_online_fee_payments.student_id', '=', 'student_registration.id')
             ->where('student_online_fee_payments.transaction_id', $transactionId)
             ->where('student_online_fee_payments.status', 'paid') // Make sure the status is correct
             ->select(
                 'student_online_fee_payments.*',
+                'student_online_fee_payments.created_at as payment_created_at',
                 'student_registration.student_name',
                 DB::raw("JSON_EXTRACT(student_registration.json_str, '$.fathername') as fathername"),
                 DB::raw("JSON_EXTRACT(student_registration.json_str, '$.fathername_prefix') as fathername_prefix"),
                 DB::raw("JSON_EXTRACT(student_registration.json_str, '$.section_name') as section_name"),
                 'student_registration.class_name',
                 'student_registration.date_of_birth',
-                'student_registration.created_at',
+                'student_registration.created_at as student_created_at',
                 'student_registration.form_number',
                 'student_registration.scholar_no'
             )
@@ -1436,8 +1531,29 @@ class PublicController extends Controller
         if ($paymentDetails->isEmpty()) {
             return redirect()->route('fee-structure.index')->with('error', 'No payment details found');
         }
+
+        $receiptNo = DB::connection($activeConn)->table('feesreceiptchallan')
+            ->where('old_fee_rec_no', 'like', $transactionId . '__%')
+            ->value('id');
+
+        $paymentMethod = null;
+        try {
+            $pgId = $paymentDetails->first()->payment_gateway_transaction_id ?? null;
+            if ($pgId && Schema::connection($activeConn)->hasTable('online_payment_gateway_meta')) {
+                $paymentMethod = DB::connection($activeConn)->table('online_payment_gateway_meta')
+                    ->where('payment_id', $pgId)
+                    ->value('method');
+            }
+        } catch (\Throwable $e) {
+            // Optional metadata lookup
+        }
     
         // Pass the data to the view
-        return view('thank_you', ['paymentDetails' => $paymentDetails, 'transactionId' => $transactionId]);
+        return view('thank_you', [
+            'paymentDetails' => $paymentDetails,
+            'transactionId' => $transactionId,
+            'receiptNo' => $receiptNo,
+            'paymentMethod' => $paymentMethod,
+        ]);
     }
 }

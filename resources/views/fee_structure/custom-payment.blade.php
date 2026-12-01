@@ -254,6 +254,7 @@
         <h3 class="remaining_cls">Total Remaining Fees: <input type="number" name="totalAmount" min="1000" max="50000" id="totalAmount" value="1000"></h3>
         <button id="submitFeesButton">Submit Fees</button>
         <input type="hidden" id="studentId" value="{{ $student->id }}">
+        <input type="hidden" id="dbConn" value="{{ $activeConn ?? '' }}">
     @endif
 </section>
     <!-- JavaScript to calculate total -->
@@ -337,6 +338,7 @@
                     data: {
                         _token: '{{ csrf_token() }}', // CSRF token
                         student_id: studentId,
+                        db_conn: $('#dbConn').val(),
                         fees: selectedFees,
                         custom_payment: true
                     },

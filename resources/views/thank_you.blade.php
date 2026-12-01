@@ -2,71 +2,465 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Thank You - Payment Receipt</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+  <title>Payment Receipt - LVN School</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
   <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
     body {
-      font-family: Arial, sans-serif;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       margin: 0;
-      background: #f4f4f9;
-      color: #333;
-      padding: 20px;
+      padding: 20px 14px 40px;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      font-size: 13.5px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
     }
 
-    .container {
-      max-width: 700px;
+    .page-shell {
+      max-width: 780px;
       margin: 0 auto;
-      background: white;
-      padding: 30px;
+    }
+
+    /* Top Status Banner + Actions (screen only) */
+    .status-banner {
+      background-color: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-top: 3px solid #059669;
       border-radius: 12px;
-      box-shadow: 0 0 10px rgba(0,0,0,0.1);
-      text-align: center;
+      padding: 16px 20px;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
     }
 
-    .buttons {
-      margin-top: 20px;
+    .status-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
     }
 
-    button {
-      padding: 12px 24px;
+    .status-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background-color: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #059669;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+
+    .status-title {
+      margin: 0;
       font-size: 16px;
-      border: none;
-      border-radius: 6px;
-      margin: 5px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+
+    .status-subtitle {
+      margin: 2px 0 0;
+      font-size: 12.5px;
+      color: #64748b;
+    }
+
+    .action-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn-action {
+      height: 38px;
+      padding: 0 15px;
+      font-size: 13px;
+      font-weight: 600;
+      font-family: inherit;
+      border-radius: 8px;
+      border: 1px solid transparent;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background-color 0.15s, border-color 0.15s;
     }
 
-    .download {
-      background: #27ae60;
-      color: white;
+    .btn-download {
+      background-color: #059669;
+      color: #ffffff;
     }
 
-    .goback {
-      background: #e74c3c;
-      color: white;
+    .btn-download:hover {
+      background-color: #047857;
     }
 
+    .btn-print {
+      background-color: #0f172a;
+      color: #ffffff;
+    }
+
+    .btn-print:hover {
+      background-color: #1e293b;
+    }
+
+    .btn-secondary {
+      background-color: #ffffff;
+      color: #334155;
+      border-color: #cbd5e1;
+    }
+
+    .btn-secondary:hover {
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+
+    /* Official Receipt Document Card */
+    .receipt-card {
+      background-color: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+    }
+
+    .receipt-accent-bar {
+      height: 4px;
+      background: linear-gradient(90deg, #0f172a 0%, #1e40af 55%, #059669 100%);
+    }
+
+    .receipt-body {
+      padding: 24px 26px;
+    }
+
+    .receipt-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid #e2e8f0;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+
+    .school-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .school-logo {
+      height: 54px;
+      width: auto;
+      object-fit: contain;
+    }
+
+    .school-name {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      color: #0f172a;
+      letter-spacing: -0.01em;
+    }
+
+    .receipt-doc-label {
+      margin: 2px 0 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: #475569;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .receipt-stamp-box {
+      text-align: right;
+    }
+
+    .paid-stamp {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background-color: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 4px 10px;
+      border-radius: 6px;
+      margin-bottom: 6px;
+    }
+
+    .receipt-meta-small {
+      font-size: 12px;
+      color: #475569;
+      line-height: 1.5;
+    }
+
+    .receipt-meta-small strong {
+      color: #0f172a;
+    }
+
+    /* Info Panels Grid (Student + Transaction) */
+    .info-panels {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .info-box {
+      background-color: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 9px;
+      padding: 12px 14px;
+    }
+
+    .info-box-title {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #64748b;
+      padding-bottom: 7px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .kv-list {
+      display: grid;
+      gap: 6px;
+    }
+
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      font-size: 12.5px;
+    }
+
+    .kv-key {
+      color: #64748b;
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+
+    .kv-val {
+      color: #0f172a;
+      font-weight: 600;
+      text-align: right;
+      word-break: break-word;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+    }
+
+    /* Fee Breakdown Table */
     .table-wrapper {
+      border: 1px solid #e2e8f0;
+      border-radius: 9px;
       overflow-x: auto;
-      margin-top: 20px;
+      margin-bottom: 16px;
     }
 
     table {
       width: 100%;
       border-collapse: collapse;
-      margin-top: 10px;
-      min-width: 600px;
+      margin: 0;
     }
 
-    th, td {
-      padding: 10px;
-      border: 1px solid #ccc;
+    thead th {
+      background-color: #f8fafc;
+      padding: 9px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #475569;
+      border-bottom: 1px solid #e2e8f0;
       text-align: left;
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 10px 12px;
+      font-size: 13px;
+      color: #1e293b;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: middle;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    tfoot td {
+      background-color: #f8fafc;
+      padding: 10px 12px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #0f172a;
+      border-top: 1px solid #cbd5e1;
+    }
+
+    .num-col {
+      text-align: right !important;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .center-col {
+      text-align: center !important;
+    }
+
+    .term-chip {
+      display: inline-block;
+      background-color: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      color: #334155;
+      padding: 1px 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .sub-tag {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+      margin-left: 5px;
+    }
+
+    .sub-tag-late {
+      background-color: #fef2f2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+    }
+
+    .sub-tag-disc {
+      background-color: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+
+    /* Received Total Highlight & Footer */
+    .total-highlight {
+      background-color: #f0fdf4;
+      border: 1px solid #bbf7d0;
+      border-radius: 9px;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+
+    .total-highlight-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #065f46;
+    }
+
+    .total-highlight-value {
+      font-size: 18px;
+      font-weight: 700;
+      color: #047857;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .receipt-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 12px;
+      border-top: 1px dashed #cbd5e1;
+      font-size: 11.5px;
+      color: #64748b;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 640px) {
+      body {
+        padding: 10px 10px 28px;
+      }
+
+      .status-banner {
+        padding: 14px;
+      }
+
+      .action-bar {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .action-bar .btn-download {
+        grid-column: 1 / -1;
+        height: 44px;
+        font-size: 14px;
+      }
+
+      .receipt-body {
+        padding: 16px 14px;
+      }
+
+      .receipt-stamp-box {
+        text-align: left;
+      }
+
+      .info-panels {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+
+      thead th, tbody td, tfoot td {
+        padding: 8px 9px;
+        font-size: 12px;
+      }
     }
 
     @media print {
+      body {
+        background: #ffffff;
+        padding: 0;
+      }
       .no-print {
-        display: none;
+        display: none !important;
+      }
+      .page-shell {
+        max-width: 100%;
+      }
+      .receipt-card {
+        border: 1px solid #cbd5e1;
+        box-shadow: none;
+        border-radius: 0;
       }
     }
   </style>
@@ -74,97 +468,209 @@
 <body>
 
 @php
-    use Illuminate\Support\Facades\DB;
     use Carbon\Carbon;
 
-    $paymentCreatedAt = DB::table('student_online_fee_payments')
-        ->where('transaction_id', $transactionId)
-        ->value('created_at');
+    $first = $paymentDetails->first();
 
-    $paymentDateFormatted = $paymentCreatedAt 
-        ? Carbon::parse($paymentCreatedAt)->format('d-m-Y') 
+    $cleanJsonVal = static function ($val): string {
+        if ($val === null || $val === '' || $val === 'null') {
+            return '';
+        }
+        $decoded = json_decode((string) $val, true);
+        $str = is_string($decoded) ? $decoded : (string) $val;
+        return trim($str, " \t\n\r\0\x0B\"'");
+    };
+
+    $rawPaymentDate = $first->payment_date ?? $first->payment_created_at ?? $first->updated_at ?? null;
+    $paymentDateFormatted = $rawPaymentDate
+        ? Carbon::parse($rawPaymentDate)->format('d M Y, h:i A')
         : 'N/A';
 
-    $scholarNo = $studentName = $classSection = 'N/A';
+    $studentName = !empty($first->student_name) ? ucwords(strtolower(trim($first->student_name))) : 'N/A';
+    $scholarNo = !empty($first->scholar_no) ? trim((string) $first->scholar_no) : 'N/A';
 
-    $challanId = null;
-
-    // Decode str_json and extract challan_id
-    if (!empty($paymentDetails[0]->str_json)) {
-        $decodedStrJson = json_decode($paymentDetails[0]->str_json, true);
-
-        // Make sure it's properly decoded
-        if (is_array($decodedStrJson)) {
-            $challanId = $decodedStrJson['challan_id'] ?? null;
-            $scholarNo = $decodedStrJson['name_scholarno'] ?? 'N/A';
-            $studentName = $paymentDetails[0]->name_student ?? 'N/A';
-            $classSection = $decodedStrJson['name_classsection'] ?? 'N/A';
-        }
+    $className = trim((string) ($first->class_name ?? ''));
+    $sectionName = $cleanJsonVal($first->section_name ?? '');
+    $classSection = trim($className . ($sectionName !== '' ? ' - ' . $sectionName : ''));
+    if ($classSection === '') {
+        $classSection = 'N/A';
     }
+
+    $fatherPrefix = $cleanJsonVal($first->fathername_prefix ?? '');
+    $fatherNameRaw = $cleanJsonVal($first->fathername ?? '');
+    $fatherName = trim(($fatherPrefix !== '' ? $fatherPrefix . ' ' : '') . ($fatherNameRaw !== '' ? ucwords(strtolower($fatherNameRaw)) : ''));
+    if ($fatherName === '') {
+        $fatherName = 'N/A';
+    }
+
+    $gatewayPaymentId = $first->payment_gateway_transaction_id ?? null;
+    $gatewayOrderId = $first->order_id ?? null;
+    $displayReceiptNo = !empty($receiptNo ?? null) ? '#' . $receiptNo : 'Online';
+    $displayMethod = !empty($paymentMethod ?? null)
+        ? 'Online (' . strtoupper((string) $paymentMethod) . ')'
+        : 'Online (Razorpay)';
+
+    $totalDue = $paymentDetails->sum(fn($p) => (float) ($p->fees_due ?? 0));
+    $totalPaid = $paymentDetails->sum(fn($p) => (float) ($p->allocated_amount ?? 0));
+    $totalRemaining = $paymentDetails->sum(fn($p) => (float) ($p->remaining_amount ?? 0));
 @endphp
 
-
-
-
-  <div class="container no-print">
-    <h1>Thank You for Your Payment!</h1>
-    <p>Your payment has been processed successfully.<br/>
-       <strong>Transaction ID:</strong> {{ $transactionId }}</p>
-
-    <div class="buttons">
-      <button class="download" onclick="downloadPDF()">Download PDF Receipt</button>
-      <button class="goback" onclick="goBack()">Go To Main Site</button>
-    </div>
-  </div>
-
-  <!-- Hidden PDF content -->
-  <div id="pdfContent" style="display: none; padding: 30px; font-size: 14px;">
-    <div style="text-align: center; margin-bottom: 20px;">
-      <img src="{{ asset('assets/backend/images/LVN-logo.png') }}" alt="LVN Logo" style="height: 80px;" />
-    </div>
-
-    <h2 style="text-align: center;">Payment Receipt</h2>
-
-		<div style="display: flex; justify-content: space-between; margin-top: 10px; margin-bottom: 20px;">
-		  <p><strong>Transaction ID:</strong> {{ $transactionId }}</p>
-		  <p><strong>Payment Date:</strong> {{ $paymentDateFormatted }}</p>
-		</div>
-
-		<!--<div style="margin-bottom: 20px;">
-		  <p><strong>Scholar Name:</strong> {{ $studentName }}</p>
-		  <p><strong>Scholar No:</strong> {{ $scholarNo }}</p>
-		  <p><strong>Class:</strong> {{ $classSection }}</p>
-		</div>-->
-
-
-
-
-    <div class="table-wrapper">
-      <table>
-        <thead>
-          <tr>
-            <th>Account Name</th>
-            <th>Term</th>
-            <th>Fees Due</th>
-            <th>Paid Amount</th>
-            <th>Remaining Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          @foreach($paymentDetails as $payment)
-          <tr>
-            <td>{{ $payment->fee_account }}</td>
-            <td>{{ $payment->fee_term }}</td>
-            <td>{{ $payment->fees_due }}</td>
-            <td>{{ $payment->allocated_amount }}</td>
-            <td>{{ $payment->remaining_amount }}</td>
-          </tr>
-          @endforeach
-        </tbody>
-      </table>
+  <div class="page-shell">
+    <!-- Status & Quick Actions (Hidden when printing/PDF) -->
+    <div class="status-banner no-print">
+      <div class="status-left">
+        <span class="status-icon"><i class="fa fa-check"></i></span>
+        <div>
+          <h1 class="status-title">Payment Successful</h1>
+          <p class="status-subtitle">Thank you! Your school fee receipt is ready below.</p>
+        </div>
+      </div>
+      <div class="action-bar">
+        <button type="button" class="btn-action btn-download" id="btnDownloadPdf" onclick="downloadPDF()">
+          <i class="fa fa-download"></i> Download PDF Receipt
+        </button>
+        <button type="button" class="btn-action btn-print" onclick="window.print()">
+          <i class="fa fa-print"></i> Print
+        </button>
+        <a href="{{ url('/public-page') }}" class="btn-action btn-secondary">
+          <i class="fa fa-arrow-left"></i> Fee Portal
+        </a>
+        <button type="button" class="btn-action btn-secondary" onclick="goBack()">
+          <i class="fa fa-home"></i> Main Site
+        </button>
+      </div>
     </div>
 
-    <p style="text-align:center; margin-top:30px;">Thank you for your payment.</p>
+    <!-- Official Fee Receipt -->
+    <div id="pdfContent" class="receipt-card">
+      <div class="receipt-accent-bar"></div>
+      <div class="receipt-body">
+        <!-- School Header -->
+        <div class="receipt-header">
+          <div class="school-brand">
+            <img src="{{ asset('assets/backend/images/LVN-logo.png') }}" alt="LVN Logo" class="school-logo" />
+            <div>
+              <h2 class="school-name">LVN School, Indore</h2>
+              <p class="receipt-doc-label">Official Fee Payment Receipt</p>
+            </div>
+          </div>
+          <div class="receipt-stamp-box">
+            <span class="paid-stamp"><i class="fa fa-check-circle"></i> Paid &amp; Verified</span>
+            <div class="receipt-meta-small">
+              <div>Receipt No.: <strong>{{ $displayReceiptNo }}</strong></div>
+              <div>Date: <strong>{{ $paymentDateFormatted }}</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Student & Transaction Details -->
+        <div class="info-panels">
+          <div class="info-box">
+            <div class="info-box-title">Student Information</div>
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-key">Student Name</span>
+                <span class="kv-val">{{ $studentName }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Scholar No.</span>
+                <span class="kv-val">{{ $scholarNo }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Class &amp; Section</span>
+                <span class="kv-val">{{ $classSection }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Father's Name</span>
+                <span class="kv-val">{{ $fatherName }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="info-box">
+            <div class="info-box-title">Transaction Details</div>
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-key">Transaction ID</span>
+                <span class="kv-val mono">{{ $transactionId }}</span>
+              </div>
+              @if(!empty($gatewayPaymentId))
+              <div class="kv-row">
+                <span class="kv-key">Payment ID</span>
+                <span class="kv-val mono">{{ $gatewayPaymentId }}</span>
+              </div>
+              @endif
+              @if(!empty($gatewayOrderId))
+              <div class="kv-row">
+                <span class="kv-key">Order ID</span>
+                <span class="kv-val mono">{{ $gatewayOrderId }}</span>
+              </div>
+              @endif
+              <div class="kv-row">
+                <span class="kv-key">Payment Mode</span>
+                <span class="kv-val">{{ $displayMethod }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Fee Particulars Table -->
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th class="center-col" style="width: 42px;">#</th>
+                <th>Fee Head</th>
+                <th class="center-col">Term</th>
+                <th class="num-col">Fees Due</th>
+                <th class="num-col">Paid Amount</th>
+                <th class="num-col">Remaining</th>
+              </tr>
+            </thead>
+            <tbody>
+              @foreach($paymentDetails as $idx => $payment)
+              <tr>
+                <td class="center-col">{{ $idx + 1 }}</td>
+                <td>
+                  <strong>{{ $payment->fee_account }}</strong>
+                  @if(($payment->late_fee ?? 0) > 0)
+                    <span class="sub-tag sub-tag-late">+&#8377;{{ number_format((float) $payment->late_fee, 2) }} Late Fee</span>
+                  @endif
+                  @if(($payment->discount ?? 0) > 0)
+                    <span class="sub-tag sub-tag-disc">{{ $payment->discount }}% Discount</span>
+                  @endif
+                </td>
+                <td class="center-col"><span class="term-chip">{{ $payment->fee_term }}</span></td>
+                <td class="num-col">&#8377;{{ number_format((float) ($payment->fees_due ?? 0), 2) }}</td>
+                <td class="num-col" style="font-weight: 600; color: #047857;">&#8377;{{ number_format((float) ($payment->allocated_amount ?? 0), 2) }}</td>
+                <td class="num-col">&#8377;{{ number_format((float) ($payment->remaining_amount ?? 0), 2) }}</td>
+              </tr>
+              @endforeach
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="3">Total</td>
+                <td class="num-col">&#8377;{{ number_format($totalDue, 2) }}</td>
+                <td class="num-col" style="color: #047857;">&#8377;{{ number_format($totalPaid, 2) }}</td>
+                <td class="num-col">&#8377;{{ number_format($totalRemaining, 2) }}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <!-- Total Paid Banner -->
+        <div class="total-highlight">
+          <span class="total-highlight-label"><i class="fa fa-check-circle"></i> Total Amount Received</span>
+          <span class="total-highlight-value">&#8377;{{ number_format($totalPaid, 2) }}</span>
+        </div>
+
+        <!-- Receipt Footer -->
+        <div class="receipt-footer">
+          <span>This is a computer-generated official receipt; no physical signature is required.</span>
+          <span>LVN School &middot; Online Fee Portal</span>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- html2pdf.js CDN -->
@@ -173,18 +679,32 @@
   <script>
     function downloadPDF() {
       const element = document.getElementById('pdfContent');
-      element.style.display = 'block';
+      const btn = document.getElementById('btnDownloadPdf');
+      const originalHtml = btn ? btn.innerHTML : '';
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Generating PDF...';
+      }
 
       const opt = {
-        margin:       0.5,
-        filename:     'payment_receipt_{{ $transactionId }}.pdf',
+        margin:       0.35,
+        filename:     'LVN_Receipt_{{ $scholarNo }}_{{ $transactionId }}.pdf',
         image:        { type: 'jpeg', quality: 0.98 },
-        html2canvas:  { scale: 2 },
-        jsPDF:        { unit: 'in', format: 'letter', orientation: 'portrait' }
+        html2canvas:  { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+        jsPDF:        { unit: 'in', format: 'a4', orientation: 'portrait' }
       };
 
       html2pdf().set(opt).from(element).save().then(() => {
-        element.style.display = 'none';
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = originalHtml;
+        }
+      }).catch(() => {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = originalHtml;
+        }
       });
     }
 

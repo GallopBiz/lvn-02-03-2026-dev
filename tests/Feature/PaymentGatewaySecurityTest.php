@@ -49,12 +49,15 @@ class PaymentGatewaySecurityTest extends TestCase
             DB::table("{$db}.feesreceiptchallan")
                 ->where('old_fee_rec_no', 'like', 'txn_idemp_%')
                 ->orWhere('old_fee_rec_no', 'like', 'txn_wh_%')
+                ->orWhere('old_fee_rec_no', 'like', 'txn_rcpt_%')
                 ->delete();
             DB::table("{$db}.student_online_fee_payments")
                 ->where('transaction_id', 'like', 'txn_wh_%')
                 ->orWhere('transaction_id', 'like', 'txn_idemp_%')
                 ->orWhere('transaction_id', 'like', 'txn_tamper_%')
+                ->orWhere('transaction_id', 'like', 'txn_rcpt_%')
                 ->orWhere('order_id', 'order_fake_998877')
+                ->orWhere('order_id', 'order_fake_dynamic_8133')
                 ->delete();
             DB::table("{$db}.student_registration")
                 ->where('scholar_no', 'like', 'SCH_NO_DUE_%')
@@ -568,8 +571,126 @@ class PaymentGatewaySecurityTest extends TestCase
             ]);
             $response->assertStatus(200);
             $response->assertViewIs('fee_structure.index');
+            $response->assertViewHas('activeConn', 'dynamic');
         } else {
             $this->assertTrue(true);
+        }
+    }
+
+    /**
+     * Test storeFeesBeforePayment resolves students from dynamic DB even when default mysql DB is a different session.
+     */
+    public function test_store_fees_before_payment_finds_dynamic_student_when_default_mysql_differs()
+    {
+        $dynamicStudent = DB::connection('dynamic')->table('student_registration')->where('scholar_no', '8133')->first();
+        if (!$dynamicStudent) {
+            $this->markTestSkipped('Scholar 8133 not present in dynamic database.');
+        }
+
+        // Simulate production .env where mysql=2026_2027 while PublicController uses dynamic=2025_2026
+        Config::set('database.connections.mysql.database', '2026_2027');
+        DB::purge('mysql');
+
+        Http::fake([
+            'https://api.razorpay.com/v1/orders' => Http::response([
+                'id' => 'order_fake_dynamic_8133',
+                'entity' => 'order',
+                'amount' => 500000,
+                'amount_paid' => 0,
+                'amount_due' => 500000,
+                'currency' => 'INR',
+                'receipt' => 'txn_dyn_8133',
+                'status' => 'created',
+            ], 200),
+        ]);
+
+        try {
+            $response = $this->postJson(route('store-fees-before-payment'), [
+                'student_id' => $dynamicStudent->id,
+                'db_conn' => 'dynamic',
+                'fees' => [
+                    '1st_TUITION FEES' => [
+                        'account_name' => 'TUITION FEES',
+                        'fee_term' => '1st',
+                        'fees' => 5000,
+                        'remaining_amount' => 5000,
+                        'late_fee' => 0,
+                        'discount' => 0,
+                    ],
+                ],
+                'lumsum' => 0,
+            ]);
+
+            $response->assertStatus(200)
+                ->assertJson([
+                    'success' => true,
+                    'order_id' => 'order_fake_dynamic_8133',
+                    'scholar_no' => '8133',
+                ]);
+
+            $txnId = $response->json('transaction_id');
+            $record = DB::connection('dynamic')
+                ->table('student_online_fee_payments')
+                ->where('transaction_id', $txnId)
+                ->first();
+            $this->assertNotNull($record);
+            $this->assertEquals($dynamicStudent->id, $record->student_id);
+        } finally {
+            Config::set('database.connections.mysql.database', '2025_2026');
+            DB::purge('mysql');
+        }
+    }
+
+    /**
+     * Test thank-you receipt renders complete student info and payment date from dynamic DB.
+     */
+    public function test_thank_you_receipt_displays_student_info_and_payment_date()
+    {
+        $student = DB::connection('dynamic')->table('student_registration')->where('scholar_no', '8133')->first();
+        if (!$student) {
+            $this->markTestSkipped('Scholar 8133 not present in dynamic database.');
+        }
+
+        $txnId = 'txn_rcpt_' . uniqid();
+        $payId = 'pay_rcpt_9911';
+
+        DB::connection('dynamic')->table('student_online_fee_payments')->insert([
+            'transaction_id' => $txnId,
+            'order_id' => 'order_rcpt_9911',
+            'student_id' => $student->id,
+            'fee_term' => '4th',
+            'fee_account' => 'TUITION FEES',
+            'fees_due' => 525,
+            'allocated_amount' => 525,
+            'remaining_amount' => 0,
+            'status' => 'paid',
+            'payment_date' => '2026-12-01 11:19:36',
+            'payment_gateway_transaction_id' => $payId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $challanId = DB::connection('dynamic')->table('feesreceiptchallan')->insertGetId([
+            'student_id' => $student->id,
+            'name_student' => $student->student_name,
+            'str_json' => json_encode(['challan_id' => $txnId]),
+            'old_fee_rec_no' => $txnId . '__' . $payId,
+        ]);
+
+        Config::set('database.connections.mysql.database', '2026_2027');
+        DB::purge('mysql');
+
+        try {
+            $response = $this->get(route('thank-you-page', ['txn_id' => $txnId]));
+            $response->assertStatus(200)
+                ->assertSee('8133')
+                ->assertSee('01 Dec 2026')
+                ->assertSee('#' . $challanId)
+                ->assertSee($payId)
+                ->assertDontSee('N/A');
+        } finally {
+            Config::set('database.connections.mysql.database', '2025_2026');
+            DB::purge('mysql');
         }
     }
 }
