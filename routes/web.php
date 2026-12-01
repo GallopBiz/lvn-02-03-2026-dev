@@ -149,6 +149,7 @@ use App\Http\Controllers\Academic\TeacherRemarkEntryController;
 use App\Http\Controllers\Academic\AttendanceController as AcademicAttendanceController;
 use App\Http\Controllers\Academic\ManualAttendanceController as AcademicManualAttendanceController;
 use App\Http\Controllers\backend\PaymentGatewaySettingsController;
+use App\Http\Controllers\backend\OnlineFeesReportController;
 // Remove any duplicate use statement for SeatingArrangementController below this line
 
 // use App\Http\Controllers\FormController;
@@ -335,6 +336,12 @@ Route::group(['middleware' => ['auth', 'admin']], function() {
     // Payment Gateway Settings (Admin Only)
     Route::get('payment-gateway-settings', [PaymentGatewaySettingsController::class, 'index'])->name('payment-gateway-settings');
     Route::post('payment-gateway-settings/razorpay', [PaymentGatewaySettingsController::class, 'updateRazorpay'])->name('payment-gateway-settings.razorpay');
+
+    // Advanced Online Fees Collection Report (Admin Only - Separate from student-online-fees)
+    Route::get('online-fees-report', [OnlineFeesReportController::class, 'index'])->name('online-fees-report');
+    Route::get('online-fees-report/export', [OnlineFeesReportController::class, 'exportCsv'])->name('online-fees-report.export');
+    Route::get('online-fees-report/details/{transactionId}', [OnlineFeesReportController::class, 'transactionDetails'])->name('online-fees-report.details');
+    Route::post('online-fees-report/sync-gateway', [OnlineFeesReportController::class, 'syncGatewayDetails'])->name('online-fees-report.sync-gateway');
 });
 
 Route::group(['middleware' => ['auth', 'check.permission']], function() {

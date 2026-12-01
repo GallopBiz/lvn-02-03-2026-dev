@@ -348,6 +348,42 @@ class PaymentGatewayService
     }
 
     /**
+     * Fetch payment attempts for a Razorpay Order from Razorpay API.
+     */
+    public function fetchOrderPayments(string $orderId): ?array
+    {
+        $keyId = $this->getRazorpayKeyId();
+        $keySecret = $this->getRazorpayKeySecret();
+
+        if (empty($keyId) || empty($keySecret) || empty($orderId)) {
+            return null;
+        }
+
+        try {
+            $response = Http::withBasicAuth($keyId, $keySecret)
+                ->timeout(15)
+                ->get(self::RAZORPAY_API_BASE . "/orders/{$orderId}/payments");
+
+            if ($response->successful()) {
+                return $response->json('items') ?? [];
+            }
+
+            Log::warning('Razorpay order payments fetch failed', [
+                'order_id' => $orderId,
+                'status' => $response->status(),
+                'body' => $response->body(),
+            ]);
+            return null;
+        } catch (\Throwable $e) {
+            Log::error('Razorpay order payments fetch exception', [
+                'order_id' => $orderId,
+                'error' => $e->getMessage(),
+            ]);
+            return null;
+        }
+    }
+
+    /**
      * Capture payment via Razorpay API.
      */
     public function capturePayment(string $paymentId, int $amountInPaise, string $currency = 'INR'): ?array

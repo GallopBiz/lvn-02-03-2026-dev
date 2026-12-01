@@ -21,30 +21,34 @@ class StudentOnlineFeesController extends Controller
         $this->razorpayKeyId = $gatewayService->getRazorpayKeyId();
         $this->razorpayKeySecret = $gatewayService->getRazorpayKeySecret();
 
-        if (isset($_COOKIE['selectedYear'])) {
-            $selectedYear = $_COOKIE['selectedYear'];
-            // Now you can use $selectedYear in your PHP code
-            $selectedYear;
-        }
-        
-        if (!empty($request->session)){
-            $db_name = $request->session; 
-        } else if (!empty($request->session_name)){
+        if (!empty($request->session)) {
+            $db_name = $request->session;
+        } elseif (!empty($request->session_name)) {
             $db_name = $request->session_name;
+        } elseif (!empty($request->cookie('selectedYear'))) {
+            $db_name = $request->cookie('selectedYear');
+        } elseif (!empty($_COOKIE['selectedYear'])) {
+            $db_name = $_COOKIE['selectedYear'];
+        } elseif ($request->hasSession() && !empty($request->session()->get('selectedYear'))) {
+            $db_name = $request->session()->get('selectedYear');
         } else {
-            if (isset($_COOKIE['selectedYear'])) {
-                $db_name = $_COOKIE['selectedYear'];
-            } else {
-                $db_name = "2023_2024";
-            }
-            
+            $db_name = Config::get('database.connections.dynamic.database')
+                ?: Config::get('database.connections.mysql.database');
         }
-		$db_name = "2025_2026";
+
+        // Sanitize database identifier
+        $db_name = preg_replace('/[^a-zA-Z0-9_]/', '', (string) $db_name);
+        if (empty($db_name)) {
+            $db_name = Config::get('database.connections.mysql.database');
+        }
+
         $custom_connectionConnectionName = 'custom_connection';
-        $custom_connectionConfig = Config::get("database.connections.{$custom_connectionConnectionName}");
+        $custom_connectionConfig = Config::get("database.connections.{$custom_connectionConnectionName}")
+            ?: Config::get('database.connections.mysql');
         $custom_connectionConfig['database'] = $db_name;
-		Config::set("database.connections.{$custom_connectionConnectionName}", $custom_connectionConfig);
+        Config::set("database.connections.{$custom_connectionConnectionName}", $custom_connectionConfig);
         Config::set('database.connections.custom_connection', $custom_connectionConfig);
+        DB::purge('custom_connection');
         DB::reconnect('custom_connection');
     }
 	
@@ -58,30 +62,8 @@ class StudentOnlineFeesController extends Controller
         $error = null;
 
         if ($request->has('search') && !empty($fromDate) && !empty($toDate)) {
-            $query = DB::connection('custom_connection')->table('student_online_fee_payments as p')
-                ->join('student_registration as f', 'p.student_id', '=', 'f.id')
-                ->select(
-                    'p.transaction_id',
-                    'p.student_id',
-                    DB::raw('SUM(p.allocated_amount) as allocated_amount'),
-                    'p.payment_date',
-                    'p.payment_gateway_transaction_id',
-                    'p.status',
-                    'p.created_at',
-                    'f.student_name',
-                    'f.scholar_no',
-                    'f.class_name'
-                )
-                ->groupBy('p.transaction_id', 'p.student_id', 'p.payment_date', 'p.payment_gateway_transaction_id', 'p.status', 'p.created_at', 'f.student_name', 'f.scholar_no', 'f.class_name');
+            $payments = $this->buildPaymentsQuery($fromDate, $toDate, $status)->get();
 
-            $query->whereBetween($status === 'paid' ? 'p.payment_date' : 'p.created_at', [$fromDate, $toDate]);
-
-            if ($status !== 'all') {
-                $query->where('p.status', $status);
-            }
-
-            $payments = $query->get();
-			
             if ($payments->isEmpty()) {
                 $error = 'No data found for the selected criteria.';
             } else {
@@ -93,6 +75,56 @@ class StudentOnlineFeesController extends Controller
         }
 
         return view('backend.student-online-fees.index', compact('payments', 'error'));
+    }
+
+    /**
+     * Build aggregated student online payments query for the active dynamic session DB.
+     */
+    private function buildPaymentsQuery(string $fromDate, string $toDate, string $status)
+    {
+        $fromStart = strlen($fromDate) === 10 ? $fromDate . ' 00:00:00' : $fromDate;
+        $toEnd = strlen($toDate) === 10 ? $toDate . ' 23:59:59' : $toDate;
+
+        $query = DB::connection('custom_connection')
+            ->table('student_online_fee_payments as p')
+            ->leftJoin('student_registration as f', 'p.student_id', '=', 'f.id')
+            ->select(
+                'p.transaction_id',
+                'p.student_id',
+                DB::raw('SUM(p.allocated_amount) as allocated_amount'),
+                'p.payment_date',
+                'p.payment_gateway_transaction_id',
+                'p.status',
+                'p.created_at',
+                'f.student_name',
+                'f.scholar_no',
+                'f.class_name'
+            )
+            ->groupBy(
+                'p.transaction_id',
+                'p.student_id',
+                'p.payment_date',
+                'p.payment_gateway_transaction_id',
+                'p.status',
+                'p.created_at',
+                'f.student_name',
+                'f.scholar_no',
+                'f.class_name'
+            );
+
+        if ($status === 'paid') {
+            $query->whereBetween('p.payment_date', [$fromStart, $toEnd]);
+        } elseif ($status === 'all') {
+            $query->whereRaw('COALESCE(p.payment_date, p.created_at) BETWEEN ? AND ?', [$fromStart, $toEnd]);
+        } else {
+            $query->whereBetween('p.created_at', [$fromStart, $toEnd]);
+        }
+
+        if ($status !== 'all') {
+            $query->where('p.status', $status);
+        }
+
+        return $query;
     }
 	
 	private function fetchRazorpayStatusByOurTransactionId($ourTransactionId, $fromDate, $toDate)
@@ -160,46 +192,7 @@ class StudentOnlineFeesController extends Controller
     $error = null;
 
     if ($request->has('search') && !empty($fromDate) && !empty($toDate)) {
-
-        $query = DB::connection('custom_connection')
-            ->table('student_online_fee_payments as p')
-            ->join('student_registration as f', 'p.student_id', '=', 'f.id')
-            ->select(
-                'p.transaction_id',
-                'p.student_id',
-                DB::raw('SUM(p.allocated_amount) as allocated_amount'),
-                'p.payment_date',
-                'p.payment_gateway_transaction_id',
-                'p.status',
-                'p.created_at',
-                'f.student_name',
-                'f.scholar_no',
-                'f.class_name'
-            )
-            ->groupBy(
-                'p.transaction_id',
-                'p.student_id',
-                'p.payment_date',
-                'p.payment_gateway_transaction_id',
-                'p.status',
-                'p.created_at',
-                'f.student_name',
-                'f.scholar_no',
-                'f.class_name'
-            );
-
-        // Filter by date
-        $query->whereBetween(
-            $status === 'paid' ? 'p.payment_date' : 'p.created_at',
-            [$fromDate, $toDate]
-        );
-
-        // Filter by local DB status
-        if ($status !== 'all') {
-            $query->where('p.status', $status);
-        }
-
-        $payments = $query->get();
+        $payments = $this->buildPaymentsQuery($fromDate, $toDate, $status)->get();
 
         if ($payments->isEmpty()) {
             $error = 'No data found for the selected criteria.';
@@ -446,34 +439,11 @@ class StudentOnlineFeesController extends Controller
                 $status = $request->input('status', 'all');
 
                 // Build query
+                $payments = collect();
                 if ($request->has('search') && !empty($fromDate) && !empty($toDate)) {
-                    $query = DB::connection('custom_connection')->table('student_online_fee_payments as p')
-                        ->join('student_registration as f', 'p.student_id', '=', 'f.id')
-                        ->select(
-                            'p.transaction_id',
-                            'p.student_id',
-                            DB::raw('SUM(p.allocated_amount) as allocated_amount'),
-                            'p.payment_date',
-                            'p.payment_gateway_transaction_id',
-                            'p.status',
-                            'p.created_at',
-                            'f.student_name',
-                            'f.scholar_no',
-                            'f.class_name'
-                        )
-                        ->groupBy('p.transaction_id', 'p.student_id', 'p.payment_date', 'p.payment_gateway_transaction_id', 'p.status', 'p.created_at', 'f.student_name', 'f.scholar_no', 'f.class_name');
-        
-                    $query->whereBetween($status === 'paid' ? 'p.payment_date' : 'p.created_at', [$fromDate, $toDate]);
-        
-                    if ($status !== 'all') {
-                        $query->where('p.status', $status);
-                    }
-        
-                    $payments = $query->get();
-        
-                    if ($payments->isEmpty()) {
-                        $error = 'No data found for the selected criteria.';
-                    } else {
+                    $payments = $this->buildPaymentsQuery($fromDate, $toDate, $status)->get();
+
+                    if (!$payments->isEmpty()) {
                         foreach ($payments as $payment) {
                             $paymentTransactionId = $payment->payment_gateway_transaction_id;
                             $payment->razorpay_status = $this->fetchRazorpayStatus($paymentTransactionId);

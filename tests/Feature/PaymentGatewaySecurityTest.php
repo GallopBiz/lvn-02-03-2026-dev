@@ -16,21 +16,59 @@ class PaymentGatewaySecurityTest extends TestCase
     use DatabaseTransactions;
 
     protected $connectionsToTransact = ['mysql', 'dynamic'];
+    protected array $pgSettingsBackup = [];
 
     protected function setUp(): void
     {
-        parent::setUp();
+        $this->afterApplicationCreated(function () {
+            $activeDb = '2025_2026';
+            Config::set('database.connections.mysql.database', $activeDb);
+            Config::set('database.connections.dynamic.database', $activeDb);
+            DB::purge('mysql');
+            DB::purge('dynamic');
 
-        $activeDb = '2025_2026';
-        Config::set('database.connections.mysql.database', $activeDb);
-        Config::set('database.connections.dynamic.database', $activeDb);
-        DB::purge('mysql');
-        DB::purge('dynamic');
+            foreach (['2025_2026', '2026_2027'] as $db) {
+                $this->pgSettingsBackup[$db] = DB::table("{$db}.payment_gateway_settings")
+                    ->get()
+                    ->map(fn($r) => (array) $r)
+                    ->all();
+            }
+        });
+
+        parent::setUp();
 
         DB::connection('dynamic')->table('payment_gateway_settings')->delete();
 
         $gatewayService = app(PaymentGatewayService::class);
         $gatewayService->setSetting('razorpay', 'mode', 'live', false);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (['2025_2026', '2026_2027'] as $db) {
+            DB::table("{$db}.feesreceiptchallan")
+                ->where('old_fee_rec_no', 'like', 'txn_idemp_%')
+                ->orWhere('old_fee_rec_no', 'like', 'txn_wh_%')
+                ->delete();
+            DB::table("{$db}.student_online_fee_payments")
+                ->where('transaction_id', 'like', 'txn_wh_%')
+                ->orWhere('transaction_id', 'like', 'txn_idemp_%')
+                ->orWhere('transaction_id', 'like', 'txn_tamper_%')
+                ->orWhere('order_id', 'order_fake_998877')
+                ->delete();
+            DB::table("{$db}.student_registration")
+                ->where('scholar_no', 'like', 'SCH_NO_DUE_%')
+                ->delete();
+
+            if (isset($this->pgSettingsBackup[$db])) {
+                DB::table("{$db}.payment_gateway_settings")->delete();
+                if (!empty($this->pgSettingsBackup[$db])) {
+                    DB::table("{$db}.payment_gateway_settings")->insert($this->pgSettingsBackup[$db]);
+                }
+            }
+        }
+
+        parent::tearDown();
     }
 
     /**

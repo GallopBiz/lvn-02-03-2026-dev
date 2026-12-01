@@ -104,6 +104,7 @@ return [
                 'children' => [
                     [ 'title' => 'Defaulters List', 'route' => 'defaulters', 'roles' => ['Admin'] ],
                     [ 'title' => 'Exemption Report', 'route' => 'exemptions', 'roles' => ['Admin'] ],
+                    [ 'title' => 'Online Fees Collection Report', 'route' => 'online-fees-report', 'roles' => ['Admin'] ],
                 ],
             ],
         ],
