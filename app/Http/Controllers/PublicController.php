@@ -1541,8 +1541,8 @@ class PublicController extends Controller
             $pgId = $paymentDetails->first()->payment_gateway_transaction_id ?? null;
             if ($pgId && Schema::connection($activeConn)->hasTable('online_payment_gateway_meta')) {
                 $paymentMethod = DB::connection($activeConn)->table('online_payment_gateway_meta')
-                    ->where('payment_id', $pgId)
-                    ->value('method');
+                    ->where('razorpay_payment_id', $pgId)
+                    ->value('payment_method');
             }
         } catch (\Throwable $e) {
             // Optional metadata lookup

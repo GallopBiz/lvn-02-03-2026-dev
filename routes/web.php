@@ -1530,6 +1530,8 @@ Route::get('/basicDeduction/fetch', [BasicDeductionsController::class, 'fetchDed
 
 	//Daily Collection Student Online + Manual
 	Route::get('/daily-collection', [DailyCollectionController::class, 'index'])->name('backend.dailycollection.index');
+	Route::get('/daily-collection/receipt-details/{id}', [DailyCollectionController::class, 'receiptDetails'])->name('backend.dailycollection.receiptDetails');
+	Route::get('/daily-collection/print-receipt/{id}', [DailyCollectionController::class, 'printReceipt'])->name('backend.dailycollection.printReceipt');
 	Route::get('backend/dailycollection/export', [\App\Http\Controllers\backend\DailyCollectionController::class, 'export'])->name('backend.dailycollection.export');
 	Route::get('backend/dailycollection/export-yearly', [App\Http\Controllers\backend\DailyCollectionController::class, 'exportYearly'])->name('backend.dailycollection.exportYearly');
 
