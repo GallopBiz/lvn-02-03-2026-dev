@@ -289,7 +289,7 @@ class AttendanceController extends Controller
             ->where('is_delete', 0)
             ->whereDate('attendance_date', $date);
 
-        if ($teacherId) {
+        if ($teacherId && (empty($classId) || empty($sectionName))) {
             $query->where(function ($tq) use ($teacherId) {
                 $tq->where('Teacher_id', $teacherId)
                     ->orWhere('teacher_id', $teacherId);
@@ -309,10 +309,7 @@ class AttendanceController extends Controller
             });
 
             if (!empty($sectionName)) {
-                $query->where(function ($inner) use ($sectionName) {
-                    $inner->where('section_name', $sectionName)
-                        ->orWhere('section_name', 'All');
-                });
+                $query->where('section_name', $sectionName);
             }
         }
 
@@ -1524,7 +1521,7 @@ class AttendanceController extends Controller
             ->filter(function ($att) {
                 return $att->total_students > 0 || $att->details->isNotEmpty();
             })
-            ->keyBy(fn ($record) => optional($record->attendance_date)->format('Y-m-d'));
+            ->groupBy(fn ($record) => optional($record->attendance_date)->format('Y-m-d'));
 
         // Calculate "Till Previous Month"
         $monthNum = (int) $month->format('m');
@@ -1663,8 +1660,8 @@ class AttendanceController extends Controller
                     continue;
                 }
 
-                $attendance = $attendanceRecords->get($date);
-                if (!$attendance) {
+                $attendanceForDate = $attendanceRecords->get($date);
+                if (!$attendanceForDate || $attendanceForDate->isEmpty()) {
                     $cells[$day] = [
                         'label' => '',
                         'class' => 'cell-empty day-empty',
@@ -1674,7 +1671,10 @@ class AttendanceController extends Controller
                     continue;
                 }
 
-                $detail = $attendance->details->firstWhere('student_id', $student->id);
+                $detail = $attendanceForDate
+                    ->sortByDesc('id')
+                    ->flatMap(fn ($attendance) => $attendance->details)
+                    ->firstWhere('student_id', $student->id);
                 $status = optional($detail)->status;
                 $label = $this->statusShortLabel($status);
                 $cells[$day] = [

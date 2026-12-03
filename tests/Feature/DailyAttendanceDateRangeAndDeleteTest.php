@@ -16,7 +16,7 @@ use Tests\TestCase;
 
 class DailyAttendanceDateRangeAndDeleteTest extends TestCase
 {
-    protected $sessionVariantStudentId;
+    protected $reportStudentIds = [];
 
     protected function setUp(): void
     {
@@ -42,8 +42,8 @@ class DailyAttendanceDateRangeAndDeleteTest extends TestCase
     protected function tearDown(): void
     {
         Attendance::whereIn('Teacher_id', [201, 202])->delete();
-        if ($this->sessionVariantStudentId) {
-            Student_registration::whereKey($this->sessionVariantStudentId)->delete();
+        if (!empty($this->reportStudentIds)) {
+            Student_registration::whereIn('id', $this->reportStudentIds)->delete();
         }
         TeacherSubject::whereIn('id', [901])->delete();
         Classes::where('id', 999)->delete();
@@ -197,7 +197,7 @@ class DailyAttendanceDateRangeAndDeleteTest extends TestCase
             'section_name' => 'Aryabhatta',
             'registration_date' => '2020-04-01',
         ]);
-        $this->sessionVariantStudentId = $student->id;
+        $this->reportStudentIds[] = $student->id;
         $attendance = Attendance::create([
             'Teacher_id' => 201,
             'class_id' => 999,
@@ -229,6 +229,68 @@ class DailyAttendanceDateRangeAndDeleteTest extends TestCase
         $row = $response->viewData('report')['rows']->firstWhere('student_id', $student->id);
         $this->assertNotNull($row, 'The monthly report did not include the test student.');
         $this->assertSame('present', $row['cells'][18]['type']);
+    }
+
+    public function test_monthly_report_includes_records_from_multiple_staff_for_same_date()
+    {
+        $admin = User::first() ?: User::factory()->create();
+        $students = collect([
+            [
+                'form_number' => 'TEST_ATT_DUPLICATE_A_' . uniqid(),
+                'scholar_no' => 'TEST_ATT_DUPLICATE_A_' . uniqid(),
+                'student_name' => 'First Staff Student',
+            ],
+            [
+                'form_number' => 'TEST_ATT_DUPLICATE_B_' . uniqid(),
+                'scholar_no' => 'TEST_ATT_DUPLICATE_B_' . uniqid(),
+                'student_name' => 'Second Staff Student',
+            ],
+        ])->map(function (array $studentData) {
+            $student = Student_registration::create(array_merge($studentData, [
+                'class_name' => '999',
+                'section_name' => 'Kautilya',
+                'registration_date' => '2020-04-01',
+            ]));
+            $this->reportStudentIds[] = $student->id;
+
+            return $student;
+        });
+
+        foreach ($students as $index => $student) {
+            $attendance = Attendance::create([
+                'Teacher_id' => 201 + $index,
+                'class_id' => 999,
+                'class_name' => '99',
+                'section_name' => 'Kautilya',
+                'attendance_date' => '2026-04-08',
+                'academic_session' => '2025-2026',
+                'total_students' => 1,
+                'present_count' => 1,
+                'absent_count' => 0,
+                'leave_count' => 0,
+                'is_delete' => 0,
+            ]);
+            AttendanceDetail::create([
+                'attendance_id' => $attendance->id,
+                'student_id' => $student->id,
+                'status' => 'present',
+            ]);
+        }
+
+        $response = $this->actingAs($admin)->get(route('academic.attendance.monthly-report', [
+            'academic_session' => '2025-2026',
+            'class_id' => 999,
+            'section_name' => 'Kautilya',
+            'month' => 4,
+            'year' => 2026,
+        ]));
+
+        $response->assertStatus(200);
+        foreach ($students as $student) {
+            $row = $response->viewData('report')['rows']->firstWhere('student_id', $student->id);
+            $this->assertNotNull($row);
+            $this->assertSame('present', $row['cells'][8]['type']);
+        }
     }
 
     public function test_single_delete_deletes_unlocked_attendance()

@@ -15,9 +15,20 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
 {
     use DatabaseTransactions;
 
+    protected $createdStudentIds = [];
+
     protected function setUp(): void
     {
         parent::setUp();
+    }
+
+    protected function tearDown(): void
+    {
+        if (!empty($this->createdStudentIds)) {
+            Student_registration::whereIn('id', $this->createdStudentIds)->delete();
+        }
+
+        parent::tearDown();
     }
 
     private function createTeacher(int $empId, string $name, string $role = 'Academic')
@@ -241,14 +252,87 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
         $response->assertSessionHas('error', 'Attendance has already been submitted for this date.');
     }
 
-    public function test_other_teachers_can_mark_attendance_independently_on_same_date()
+    public function test_different_teacher_cannot_duplicate_class_section_date_but_can_submit_on_later_date()
     {
         $this->withoutMiddleware([\App\Http\Middleware\CheckMenuPermission::class]);
 
         $teacherA = $this->createTeacher(101, 'Teacher One', 'Academic');
         $teacherB = $this->createTeacher(102, 'Teacher Two', 'Academic');
 
-        $classBId = (string) (Classes::where('class_name', '07')->where('section_name', 'like', '%Kautilya%')->value('id') ?? 33);
+        TeacherSubject::whereIn('teacher_id', [101, 102])->delete();
+        foreach ([101, 102] as $teacherId) {
+            TeacherSubject::create([
+                'teacher_id' => $teacherId,
+                'class_id' => '4',
+                'section_name' => 'Kautilya',
+                'role' => 'Class Teacher',
+                'is_delete' => 0,
+            ]);
+        }
+
+        $student = new Student_registration();
+        $student->class_id = '4';
+        $student->class_name = '01';
+        $student->section_name = 'Kautilya';
+        $student->student_name = 'Cross Teacher Duplicate Student';
+        $student->form_number = 'CROSS_TEACHER_DUPLICATE_' . uniqid();
+        $student->registration_date = '2026-04-01';
+        $student->save();
+        $this->createdStudentIds[] = $student->id;
+
+        Attendance::whereIn('Teacher_id', [101, 102])->delete();
+        Attendance::create([
+            'Teacher_id' => 101,
+            'class_id' => '4',
+            'section_name' => 'Kautilya',
+            'attendance_date' => '2026-11-17',
+            'academic_session' => '2025-2026',
+            'total_students' => 1,
+            'present_count' => 1,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+
+        $this->actingAs($teacherB, 'staff');
+        session(['auth_portal' => 'staff']);
+
+        $duplicateResponse = $this->from(route('dailyattandence'))->post(route('dailyattandence'), [
+            'attendance_date' => '2026-11-17',
+            'class_id' => '4',
+            'section_name' => 'Kautilya',
+            'academic_session' => '2025-2026',
+            'attendance' => [
+                (string) $student->id => 'present',
+            ],
+        ]);
+        $duplicateResponse->assertSessionHas('error', 'Attendance has already been submitted for this date.');
+
+        $laterDateResponse = $this->from(route('dailyattandence'))->post(route('dailyattandence'), [
+            'attendance_date' => '2026-11-18',
+            'class_id' => '4',
+            'section_name' => 'Kautilya',
+            'academic_session' => '2025-2026',
+            'attendance' => [
+                (string) $student->id => 'present',
+            ],
+        ]);
+        $laterDateResponse->assertSessionHas('success', 'Attendance saved successfully.');
+        $this->assertDatabaseHas('academic_attendance', [
+            'Teacher_id' => 102,
+            'class_id' => '4',
+            'section_name' => 'Kautilya',
+            'attendance_date' => '2026-11-18',
+            'is_delete' => 0,
+        ]);
+    }
+
+    public function test_other_teachers_can_mark_attendance_independently_on_same_date()
+    {
+        $this->withoutMiddleware([\App\Http\Middleware\CheckMenuPermission::class]);
+
+        $teacherA = $this->createTeacher(101, 'Teacher One', 'Academic');
+        $teacherB = $this->createTeacher(102, 'Teacher Two', 'Academic');
 
         TeacherSubject::whereIn('teacher_id', [101, 102])->delete();
         TeacherSubject::create([
@@ -260,8 +344,8 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
         ]);
         TeacherSubject::create([
             'teacher_id' => 102,
-            'class_id' => $classBId,
-            'section_name' => 'Kautilya',
+            'class_id' => '4',
+            'section_name' => 'Aryabhatta',
             'role' => 'Class Teacher',
             'is_delete' => 0,
         ]);
@@ -282,15 +366,16 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
             'is_delete' => 0,
         ]);
 
-        // Student for Teacher B's class
+        // Student for Teacher B's section
         $studentB = new Student_registration();
-        $studentB->class_id = $classBId;
-        $studentB->class_name = '07';
-        $studentB->section_name = 'Kautilya';
+        $studentB->class_id = '4';
+        $studentB->class_name = '01';
+        $studentB->section_name = 'Aryabhatta';
         $studentB->student_name = 'Teacher B Student';
-        $studentB->form_number = 'TB_STUDENT_001';
+        $studentB->form_number = 'TB_STUDENT_' . uniqid();
         $studentB->registration_date = '2026-04-01';
         $studentB->save();
+        $this->createdStudentIds[] = $studentB->id;
 
         // Teacher B logs in and marks attendance on the SAME date (2026-11-17)
         $this->actingAs($teacherB, 'staff');
@@ -298,8 +383,8 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
 
         $response = $this->from(route('dailyattandence'))->post(route('dailyattandence'), [
             'attendance_date' => '2026-11-17',
-            'class_id' => $classBId,
-            'section_name' => 'Kautilya',
+            'class_id' => '4',
+            'section_name' => 'Aryabhatta',
             'academic_session' => '2025-2026',
             'attendance' => [
                 (string) $studentB->id => 'present',
@@ -311,8 +396,8 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
         // Verify attendance record exists in DB for Teacher B
         $this->assertDatabaseHas('academic_attendance', [
             'Teacher_id' => 102,
-            'class_id' => $classBId,
-            'section_name' => 'Kautilya',
+            'class_id' => '4',
+            'section_name' => 'Aryabhatta',
             'attendance_date' => '2026-11-17',
             'is_delete' => 0,
         ]);
