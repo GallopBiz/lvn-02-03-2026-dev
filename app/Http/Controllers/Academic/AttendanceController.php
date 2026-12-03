@@ -119,6 +119,46 @@ class AttendanceController extends Controller
         $toDate = $request->query('to_date');
         $filterDate = $request->query('history_date', $request->query('filter_date'));
 
+        if ($request->filled('history_class_id')) {
+            $historyClassId = $request->query('history_class_id');
+            $historyClassName = optional($this->resolveClass($historyClassId))->class_name;
+            $recentAttendanceQuery->where(function ($query) use ($historyClassId, $historyClassName) {
+                $query->where('class_id', $historyClassId);
+                if ($historyClassName) {
+                    $query->orWhere('class_name', $historyClassName);
+                }
+            });
+        }
+
+        $historySections = (clone $recentAttendanceQuery)
+            ->whereNotNull('section_name')
+            ->where('section_name', '!=', '')
+            ->distinct()
+            ->orderBy('section_name')
+            ->pluck('section_name')
+            ->merge($allSections)
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values();
+
+        $bulkDeleteSections = $this->accessibleAttendanceQuery()
+            ->where('is_delete', 0)
+            ->whereNotNull('section_name')
+            ->where('section_name', '!=', '')
+            ->distinct()
+            ->orderBy('section_name')
+            ->pluck('section_name')
+            ->merge($allSections)
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values();
+
+        if ($request->filled('history_section_name')) {
+            $recentAttendanceQuery->where('section_name', $request->query('history_section_name'));
+        }
+
         if (!empty($fromDate) && !empty($toDate)) {
             $startDate = min($fromDate, $toDate);
             $endDate = max($fromDate, $toDate);
@@ -159,6 +199,8 @@ class AttendanceController extends Controller
             'selectedClass' => $selectedClass,
             'sections' => $sections,
             'allSections' => $allSections,
+            'historySections' => $historySections,
+            'bulkDeleteSections' => $bulkDeleteSections,
             'classSectionMap' => $classSectionMap,
             'teachers' => $teachers,
             'students' => $students,
@@ -498,6 +540,90 @@ class AttendanceController extends Controller
 
         return redirect()->route('dailyattandence', request()->query())
             ->with('success', "Successfully deleted {$deletedCount} attendance record(s).");
+    }
+
+    public function bulkDestroyMonth(Request $request)
+    {
+        $validated = $request->validate([
+            'month_year' => 'required|date_format:Y-m',
+            'class_id' => 'nullable|string|max:50',
+            'section_name' => 'nullable|string|max:100',
+        ]);
+
+        $month = Carbon::createFromFormat('Y-m', $validated['month_year']);
+        $query = $this->accessibleAttendanceQuery()
+            ->where('is_delete', 0)
+            ->whereBetween('attendance_date', [
+                $month->copy()->startOfMonth()->toDateString(),
+                $month->copy()->endOfMonth()->toDateString(),
+            ]);
+
+        if (!empty($validated['class_id'])) {
+            $classId = $validated['class_id'];
+            $className = optional($this->resolveClass($classId))->class_name;
+            $query->where(function ($classQuery) use ($classId, $className) {
+                $classQuery->where('class_id', $classId);
+                if ($className) {
+                    $classQuery->orWhere('class_name', $className);
+                }
+            });
+        }
+
+        if (!empty($validated['section_name'])) {
+            $query->where('section_name', $validated['section_name']);
+        }
+
+        $deletionResult = DB::transaction(function () use ($query) {
+            $attendances = $query->lockForUpdate()->get();
+            if ($attendances->isEmpty()) {
+                return ['error' => 'empty', 'deleted_count' => 0, 'locked_count' => 0];
+            }
+
+            $lockedRecords = collect();
+            $unlockedRecords = collect();
+            foreach ($attendances as $attendance) {
+                if ($this->isAttendanceLocked($attendance)) {
+                    $lockedRecords->push($attendance);
+                } else {
+                    $unlockedRecords->push($attendance);
+                }
+            }
+            $deletedCount = $unlockedRecords->isNotEmpty()
+                ? Attendance::whereIn('id', $unlockedRecords->pluck('id'))
+                    ->where('is_delete', 0)
+                    ->update(['is_delete' => 1])
+                : 0;
+
+            return [
+                'error' => null,
+                'deleted_count' => $deletedCount,
+                'locked_count' => $lockedRecords->count(),
+            ];
+        });
+
+        if ($deletionResult['error'] === 'empty') {
+            return redirect()->route('dailyattandence', request()->query())
+                ->with('error', 'No attendance records found for the selected month, class, and section.');
+        }
+
+        $redirect = redirect()->route('dailyattandence', request()->query());
+        if ($deletionResult['locked_count'] > 0) {
+            $lockedCount = $deletionResult['locked_count'];
+            $warning = $deletionResult['deleted_count'] > 0
+                ? "Skipped {$lockedCount} locked attendance record(s). Unlock them if you want to delete them."
+                : "No attendance records were deleted because all {$lockedCount} matching record(s) are locked. Unlock them first.";
+
+            if ($deletionResult['deleted_count'] === 0) {
+                return $redirect->with('warning', $warning);
+            }
+
+            return $redirect
+                ->with('success', "Successfully deleted {$deletionResult['deleted_count']} unlocked attendance record(s) for {$validated['month_year']}.")
+                ->with('warning', $warning);
+        }
+
+        return $redirect
+            ->with('success', "Successfully deleted {$deletionResult['deleted_count']} attendance record(s) for {$validated['month_year']}.");
     }
 
     public function isAttendanceLocked(Attendance $attendance): bool
@@ -1381,15 +1507,19 @@ class AttendanceController extends Controller
             optional($classObj)->id,
             optional($classObj)->class_name
         ])));
+        $session = $filters['academic_session'] ?? null;
+        $sessionVariants = $session ? array_unique([
+            $session,
+            str_replace('_', '-', $session),
+            str_replace('-', '_', $session),
+        ]) : [];
 
         $attendanceRecords = Attendance::with('details')
             ->where('is_delete', 0)
             ->whereIn('class_id', $classIds)
             ->where('section_name', $filters['section_name'])
             ->whereBetween('attendance_date', [$start->toDateString(), $end->toDateString()])
-            ->when(!empty($filters['academic_session']), function ($q) use ($filters) {
-                $q->where('academic_session', $filters['academic_session']);
-            })
+            ->when(!empty($sessionVariants), fn ($q) => $q->whereIn('academic_session', $sessionVariants))
             ->get()
             ->filter(function ($att) {
                 return $att->total_students > 0 || $att->details->isNotEmpty();
@@ -1406,6 +1536,7 @@ class AttendanceController extends Controller
         $hasPrevPeriod = $start->greaterThan($sessionStart);
         $prevWorkingDays = 0;
         $prevPresentCounts = collect();
+        $prevStudentWorkingCounts = collect();
 
         if ($hasPrevPeriod) {
             $prevStart = $sessionStart->copy();

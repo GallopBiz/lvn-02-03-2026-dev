@@ -205,6 +205,35 @@ class SeniorClassStreamAndCombinationTest extends TestCase
         $this->assertEquals('Aryabhatta', $assignment->section_name);
     }
 
+    public function test_save_student_registration_for_class_11_without_stream_or_combination()
+    {
+        $scholarNo = 'TEST' . rand(100000, 999999);
+        $response = $this->post('save-student-registration', [
+            'scholar_no' => $scholarNo,
+            'registration_date' => date('Y-m-d'),
+            'application_for' => 'New',
+            'form_number' => 'FN' . rand(1000, 9999),
+            'studentname' => 'Test Class 11 Student Without Combination',
+            'gender' => 'Male',
+            'student_dob' => '2009-05-15',
+            'session_name' => '2026_2027',
+            'batch' => '2026-2027',
+            'category' => 'GEN',
+            'religion' => 'HINDU',
+            'student_caste' => 'General',
+            'classname' => '11',
+            'section_name' => 'D',
+            'required_school_transport' => 'no',
+        ]);
+        $response->assertStatus(302);
+
+        $student = DB::connection('dynamic')->table('student_registration')->where('scholar_no', $scholarNo)->first();
+        $this->assertNotNull($student);
+        $json = json_decode($student->json_str, true);
+        $this->assertEmpty($json['stream_id'] ?? null);
+        $this->assertEmpty($json['combination_id'] ?? null);
+    }
+
     /**
      * Test saving new student registration for junior class (Class 05) does NOT create subject_assign_student.
      */
@@ -341,5 +370,38 @@ class SeniorClassStreamAndCombinationTest extends TestCase
         $this->assertEquals(6, $assignment->assign_this_combtoall);
         $this->assertEquals('12', $assignment->class_name);
         $this->assertEquals('Kautilya', $assignment->section_name);
+    }
+
+    public function test_edit_registration_for_class_12_can_omit_stream_and_combination()
+    {
+        $studentId = DB::connection('dynamic')->table('student_registration')->insertGetId([
+            'scholar_no' => 'SCH' . rand(10000, 99999),
+            'student_name' => 'Class 12 Optional Stream Student',
+            'class_name' => '12',
+            'section_name' => 'D',
+            'session_name' => '2026_2027',
+            'json_str' => json_encode([
+                'classname' => '12',
+                'section_name' => 'D',
+            ]),
+            'is_archived' => 0,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $response = $this->post('saveeditregistration', [
+            'id' => $studentId,
+            'classname' => '12',
+            'section_name' => 'D',
+            'session_name' => '2026_2027',
+            'studentname' => 'Class 12 Optional Stream Student',
+        ]);
+        $response->assertStatus(302);
+
+        $student = DB::connection('dynamic')->table('student_registration')->where('id', $studentId)->first();
+        $this->assertNotNull($student);
+        $json = json_decode($student->json_str, true);
+        $this->assertEmpty($json['stream_id'] ?? null);
+        $this->assertEmpty($json['combination_id'] ?? null);
     }
 }

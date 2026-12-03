@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Academic\Attendance;
+use App\Models\Academic\AttendanceDetail;
 use App\Models\Classes;
 use App\Models\Classname;
 use App\Models\HrmsEmployee;
 use App\Models\Staff;
+use App\Models\Student_registration;
 use App\Models\TeacherSubject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -14,6 +16,8 @@ use Tests\TestCase;
 
 class DailyAttendanceDateRangeAndDeleteTest extends TestCase
 {
+    protected $sessionVariantStudentId;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -38,6 +42,9 @@ class DailyAttendanceDateRangeAndDeleteTest extends TestCase
     protected function tearDown(): void
     {
         Attendance::whereIn('Teacher_id', [201, 202])->delete();
+        if ($this->sessionVariantStudentId) {
+            Student_registration::whereKey($this->sessionVariantStudentId)->delete();
+        }
         TeacherSubject::whereIn('id', [901])->delete();
         Classes::where('id', 999)->delete();
         Classname::where('id', 999)->delete();
@@ -104,6 +111,124 @@ class DailyAttendanceDateRangeAndDeleteTest extends TestCase
         $this->assertContains($att2->id, $recentIds);
         $this->assertNotContains($att1->id, $recentIds);
         $this->assertNotContains($att3->id, $recentIds);
+    }
+
+    public function test_class_and_section_filters_return_matching_attendance_records()
+    {
+        $admin = User::first() ?: User::factory()->create();
+
+        $matchingAttendance = Attendance::create([
+            'Teacher_id' => 201,
+            'class_id' => 999,
+            'class_name' => '99',
+            'section_name' => 'Aryabhatta',
+            'attendance_date' => '2026-11-10',
+            'academic_session' => '2026-2027',
+            'total_students' => 10,
+            'present_count' => 10,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+
+        Attendance::create([
+            'Teacher_id' => 201,
+            'class_id' => 999,
+            'class_name' => '99',
+            'section_name' => 'Kautilya',
+            'attendance_date' => '2026-11-11',
+            'academic_session' => '2026-2027',
+            'total_students' => 10,
+            'present_count' => 10,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+
+        Attendance::create([
+            'Teacher_id' => 201,
+            'class_id' => 998,
+            'class_name' => '98',
+            'section_name' => 'Aryabhatta',
+            'attendance_date' => '2026-11-12',
+            'academic_session' => '2026-2027',
+            'total_students' => 10,
+            'present_count' => 10,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+
+        $response = $this->actingAs($admin)->get(route('dailyattandence', [
+            'history_class_id' => 999,
+            'history_section_name' => 'Aryabhatta',
+        ]));
+
+        $response->assertStatus(200);
+        $recentIds = $response->viewData('recentAttendance')->pluck('id')->toArray();
+        $this->assertSame([$matchingAttendance->id], $recentIds);
+        $this->assertContains('Kautilya', $response->viewData('historySections')->all());
+    }
+
+    public function test_april_monthly_report_loads_without_a_previous_period()
+    {
+        $admin = User::first() ?: User::factory()->create();
+
+        $response = $this->actingAs($admin)->get(route('academic.attendance.monthly-report', [
+            'academic_session' => '2025-2026',
+            'class_id' => 999,
+            'section_name' => 'Aryabhatta',
+            'month' => 4,
+            'year' => 2026,
+        ]));
+
+        $response->assertStatus(200);
+        $this->assertNotNull($response->viewData('report'));
+    }
+
+    public function test_monthly_report_includes_attendance_saved_with_underscored_session()
+    {
+        $admin = User::first() ?: User::factory()->create();
+        $student = Student_registration::create([
+            'form_number' => 'TEST_ATT_SESSION_VARIANT_' . uniqid(),
+            'scholar_no' => 'TEST_ATT_SESSION_VARIANT_' . uniqid(),
+            'student_name' => 'Session Variant Student',
+            'class_name' => '999',
+            'section_name' => 'Aryabhatta',
+            'registration_date' => '2020-04-01',
+        ]);
+        $this->sessionVariantStudentId = $student->id;
+        $attendance = Attendance::create([
+            'Teacher_id' => 201,
+            'class_id' => 999,
+            'class_name' => '99',
+            'section_name' => 'Aryabhatta',
+            'attendance_date' => '2026-11-18',
+            'academic_session' => '2026_2027',
+            'total_students' => 1,
+            'present_count' => 1,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+        AttendanceDetail::create([
+            'attendance_id' => $attendance->id,
+            'student_id' => $student->id,
+            'status' => 'present',
+        ]);
+
+        $response = $this->actingAs($admin)->get(route('academic.attendance.monthly-report', [
+            'academic_session' => '2026-2027',
+            'class_id' => 999,
+            'section_name' => 'Aryabhatta',
+            'month' => 11,
+            'year' => 2026,
+        ]));
+
+        $response->assertStatus(200);
+        $row = $response->viewData('report')['rows']->firstWhere('student_id', $student->id);
+        $this->assertNotNull($row, 'The monthly report did not include the test student.');
+        $this->assertSame('present', $row['cells'][18]['type']);
     }
 
     public function test_single_delete_deletes_unlocked_attendance()
@@ -246,6 +371,133 @@ class DailyAttendanceDateRangeAndDeleteTest extends TestCase
 
         $this->assertEquals(0, $att1->fresh()->is_delete);
         $this->assertEquals(0, $att2->fresh()->is_delete);
+    }
+
+    public function test_monthly_bulk_delete_respects_class_section_and_all_classes_scopes()
+    {
+        $admin = User::first() ?: User::factory()->create();
+        $createAttendance = function (int $classId, string $className, string $section, string $date) {
+            return Attendance::create([
+                'Teacher_id' => 201,
+                'class_id' => $classId,
+                'class_name' => $className,
+                'section_name' => $section,
+                'attendance_date' => $date,
+                'academic_session' => '2025-2026',
+                'total_students' => 10,
+                'present_count' => 10,
+                'absent_count' => 0,
+                'leave_count' => 0,
+                'is_locked' => 0,
+                'is_delete' => 0,
+            ]);
+        };
+
+        $classSectionAttendance = $createAttendance(999, '99', 'Aryabhatta', '1901-02-05');
+        $classOtherSectionAttendance = $createAttendance(999, '99', 'Kautilya', '1901-02-06');
+        $otherClassAttendance = $createAttendance(998, '98', 'Aryabhatta', '1901-02-07');
+        $otherMonthAttendance = $createAttendance(999, '99', 'Aryabhatta', '1901-03-05');
+
+        $this->actingAs($admin)->post(route('dailyattandence.bulk-delete-month'), [
+            'month_year' => '1901-02',
+            'class_id' => '999',
+            'section_name' => 'Aryabhatta',
+        ])->assertSessionHas('success');
+
+        $this->assertEquals(1, $classSectionAttendance->fresh()->is_delete);
+        $this->assertEquals(0, $classOtherSectionAttendance->fresh()->is_delete);
+        $this->assertEquals(0, $otherClassAttendance->fresh()->is_delete);
+        $this->assertEquals(0, $otherMonthAttendance->fresh()->is_delete);
+
+        $this->actingAs($admin)->post(route('dailyattandence.bulk-delete-month'), [
+            'month_year' => '1901-02',
+            'class_id' => '999',
+            'section_name' => '',
+        ])->assertSessionHas('success');
+
+        $this->assertEquals(1, $classOtherSectionAttendance->fresh()->is_delete);
+        $this->assertEquals(0, $otherClassAttendance->fresh()->is_delete);
+
+        $this->actingAs($admin)->post(route('dailyattandence.bulk-delete-month'), [
+            'month_year' => '1901-02',
+            'class_id' => '',
+            'section_name' => '',
+        ])->assertSessionHas('success');
+
+        $this->assertEquals(1, $otherClassAttendance->fresh()->is_delete);
+        $this->assertEquals(0, $otherMonthAttendance->fresh()->is_delete);
+    }
+
+    public function test_monthly_bulk_delete_skips_locked_records_and_reports_them()
+    {
+        $admin = User::first() ?: User::factory()->create();
+        $unlockedAttendance = Attendance::create([
+            'Teacher_id' => 201,
+            'class_id' => 999,
+            'class_name' => '99',
+            'section_name' => 'Aryabhatta',
+            'attendance_date' => '1902-01-05',
+            'academic_session' => '2025-2026',
+            'total_students' => 10,
+            'present_count' => 10,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_locked' => 0,
+            'is_delete' => 0,
+        ]);
+        $lockedAttendance = Attendance::create([
+            'Teacher_id' => 201,
+            'class_id' => 999,
+            'class_name' => '99',
+            'section_name' => 'Kautilya',
+            'attendance_date' => '1902-01-06',
+            'academic_session' => '2025-2026',
+            'total_students' => 10,
+            'present_count' => 10,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_locked' => 1,
+            'is_delete' => 0,
+        ]);
+
+        $response = $this->actingAs($admin)->post(route('dailyattandence.bulk-delete-month'), [
+            'month_year' => '1902-01',
+            'class_id' => '999',
+            'section_name' => '',
+        ]);
+
+        $response->assertSessionHas('success');
+        $response->assertSessionHas('warning', 'Skipped 1 locked attendance record(s). Unlock them if you want to delete them.');
+        $this->assertEquals(1, $unlockedAttendance->fresh()->is_delete);
+        $this->assertEquals(0, $lockedAttendance->fresh()->is_delete);
+    }
+
+    public function test_monthly_bulk_delete_warns_when_all_matching_records_are_locked()
+    {
+        $admin = User::first() ?: User::factory()->create();
+        $lockedAttendance = Attendance::create([
+            'Teacher_id' => 201,
+            'class_id' => 999,
+            'class_name' => '99',
+            'section_name' => 'Aryabhatta',
+            'attendance_date' => '1903-01-05',
+            'academic_session' => '2025-2026',
+            'total_students' => 10,
+            'present_count' => 10,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_locked' => 1,
+            'is_delete' => 0,
+        ]);
+
+        $response = $this->actingAs($admin)->post(route('dailyattandence.bulk-delete-month'), [
+            'month_year' => '1903-01',
+            'class_id' => '999',
+            'section_name' => '',
+        ]);
+
+        $response->assertSessionHas('warning', 'No attendance records were deleted because all 1 matching record(s) are locked. Unlock them first.');
+        $this->assertEquals(0, $lockedAttendance->fresh()->is_delete);
     }
 
     private function createTeacher(int $empId, string $name, string $role = 'Academic')

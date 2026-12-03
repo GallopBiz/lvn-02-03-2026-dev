@@ -317,7 +317,7 @@
                                     </div>
 
                                     <div class="col-md-4 form-group mb-3" id="stream_selection_wrapper" style="display: none;">
-                                        <label for="stream_id">Stream <b class="validation_err">*</b></label>
+                                        <label for="stream_id">Stream (Optional)</label>
                                         <select id="stream_id" class="form-control" name="stream_id">
                                             <option value="" disabled selected>Please select Stream</option>
                                         </select>
@@ -325,7 +325,7 @@
                                     </div>
 
                                     <div class="col-md-4 form-group mb-3" id="combination_selection_wrapper" style="display: none;">
-                                        <label for="combination_id">Subject Combination <b class="validation_err">*</b></label>
+                                        <label for="combination_id">Subject Combination (Optional)</label>
                                         <select id="combination_id" class="form-control select2" name="combination_id" data-placeholder="Please select Subject Combination">
                                             <option value="" disabled selected>Please select Subject Combination</option>
                                         </select>
@@ -1626,23 +1626,8 @@ $('input[name="present_address"]').val(response.inq_str_data.address);
         }
 
         if (classname === '11' || classname === '12') {
-            var streamId = $('#stream_id').val() || '';
-            if (!streamId || streamId === '' || streamId === 'select') {
-                $('.stream_id_msg').text("This field is required*");
-                missing.push("Stream");
-                if (!firstInvalid) firstInvalid = $('#stream_id');
-            } else {
-                $('.stream_id_msg').text("");
-            }
-
-            var combinationId = $('#combination_id').val() || '';
-            if (!combinationId || combinationId === '' || combinationId === 'select') {
-                $('.combination_id_msg').text("This field is required*");
-                missing.push("Subject Combination");
-                if (!firstInvalid) firstInvalid = $('#combination_id');
-            } else {
-                $('.combination_id_msg').text("");
-            }
+            $('.stream_id_msg').text("");
+            $('.combination_id_msg').text("");
         } else {
             $('.stream_id_msg').text("");
             $('.combination_id_msg').text("");

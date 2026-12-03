@@ -154,6 +154,13 @@ class CSVController extends Controller
         if ($request->filled('class_name')) {
             $query->where('class_name', $request->class_name);
         }
+        if ($request->filled('section_name')) {
+            $sectionName = trim($request->section_name);
+            $query->where(function ($query) use ($sectionName) {
+                $query->where('section_name', $sectionName)
+                    ->orWhere('json_str->section_name', $sectionName);
+            });
+        }
         if ($request->filled('application_for')) {
             $query->where('application_for', $request->application_for);
         }

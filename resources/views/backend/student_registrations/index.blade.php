@@ -165,6 +165,18 @@ font-size: 0.813rem;
 							</div>
 
 							<div class="col-md-2 form-group mb-3">
+								<label for="section_name">Section</label>
+								<select id="section_name" class="form-control" name="section_name">
+									<option value=""> -- All Sections -- </option>
+									@foreach($sectionlist as $section)
+										<option value="{{ $section->section_name }}" {{ (($jsonArr['section_name'] ?? '') == $section->section_name) ? 'selected' : '' }}>
+											{{ $section->section_name }}
+										</option>
+									@endforeach
+								</select>
+							</div>
+
+							<div class="col-md-2 form-group mb-3">
 								<label for="application_for">Application For</label>
 								<select name="application_for" class="form-control" id="application_for">
 									<option value="">-- Select --</option>
@@ -229,6 +241,7 @@ font-size: 0.813rem;
 						<input type="hidden" name="form_number" value="{{ $jsonArr['form_number'] ?? '' }}">
 						<input type="hidden" name="serial_number" value="{{ $jsonArr['serial_number'] ?? '' }}">
 						<input type="hidden" name="class_name" value="{{ $jsonArr['class_name'] ?? '' }}">
+						<input type="hidden" name="section_name" value="{{ $jsonArr['section_name'] ?? '' }}">
 						<input type="hidden" name="application_for" value="{{ $jsonArr['application_for'] ?? '' }}">
 						<input type="hidden" name="student_name" value="{{ $jsonArr['student_name'] ?? '' }}">
 						<input type="hidden" name="session_name" value="{{ $jsonArr['session_name'] ?? '' }}">

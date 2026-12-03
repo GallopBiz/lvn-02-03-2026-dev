@@ -61,6 +61,7 @@
 
     @if(session('success')) <div class="alert alert-success">{{ session('success') }}</div> @endif
     @if(session('error')) <div class="alert alert-danger">{{ session('error') }}</div> @endif
+    @if(session('warning')) <div class="alert alert-warning">{{ session('warning') }}</div> @endif
     @if($errors->any()) <div class="alert alert-danger">{{ $errors->first() }}</div> @endif
     @if($nonWorkingDay)
         <div class="alert alert-warning">
@@ -293,7 +294,7 @@
             <div class="d-flex justify-content-between align-items-center flex-wrap mb-3" style="gap: 12px;">
                 <div class="mb-2">
                     <h4 class="mb-1">Recent Attendance</h4>
-                    <span class="text-muted small">Arranged by date. Check already filled attendance by date range or search.</span>
+                    <span class="text-muted small">Filter attendance history by date, class, or section.</span>
                 </div>
                 <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
                     <form method="GET" action="{{ route('dailyattandence') }}" class="d-flex align-items-center flex-wrap mb-0" style="gap: 6px;" id="recentAttendanceFilterForm">
@@ -307,6 +308,24 @@
                             <input type="hidden" name="per_page" value="{{ request('per_page') }}">
                         @endif
                         <div class="d-flex align-items-center">
+                            <label class="mr-1 mb-0 small font-weight-bold text-muted text-nowrap">Class:</label>
+                            <select name="history_class_id" id="historyClassSelect" class="form-control form-control-sm" style="width: 130px;">
+                                <option value="">All classes</option>
+                                @foreach($classes as $class)
+                                    <option value="{{ $class->id }}" @selected((string)request('history_class_id') === (string)$class->id)>{{ $class->class_name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="d-flex align-items-center">
+                            <label class="mr-1 mb-0 small font-weight-bold text-muted text-nowrap">Section:</label>
+                            <select name="history_section_name" id="historySectionSelect" class="form-control form-control-sm" style="width: 130px;">
+                                <option value="">All sections</option>
+                                @foreach($historySections as $section)
+                                    <option value="{{ $section }}" @selected(request('history_section_name') === $section)>{{ $section }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="d-flex align-items-center">
                             <label class="mr-1 mb-0 small font-weight-bold text-muted text-nowrap">From:</label>
                             <input type="date" name="from_date" id="filterFromDate" value="{{ request('from_date') }}" class="form-control form-control-sm" style="width: 140px;">
                         </div>
@@ -315,9 +334,9 @@
                             <input type="date" name="to_date" id="filterToDate" value="{{ request('to_date') }}" class="form-control form-control-sm" style="width: 140px;">
                         </div>
                         <button type="submit" class="btn btn-primary btn-sm text-nowrap"><i class="i-Filter-2 mr-1"></i> Filter</button>
-                        @if(request('from_date') || request('to_date') || request('history_date') || request('filter_date'))
-                            <a href="{{ route('dailyattandence', array_filter(['class_id' => request('class_id'), 'section_name' => request('section_name'), 'per_page' => request('per_page')])) }}" class="btn btn-outline-danger btn-sm text-nowrap" title="Clear Date Filter">
-                                <i class="i-Close mr-1"></i> Clear
+                        @if(request('from_date') || request('to_date') || request('history_date') || request('filter_date') || request('history_class_id') || request('history_section_name'))
+                            <a href="{{ route('dailyattandence', array_filter(['class_id' => request('class_id'), 'section_name' => request('section_name'), 'per_page' => request('per_page')])) }}" class="btn btn-outline-danger btn-sm text-nowrap" title="Clear attendance history filters">
+                                <i class="i-Close mr-1"></i> Clear Filters
                             </a>
                         @endif
                         <div class="d-flex align-items-center">
@@ -329,6 +348,47 @@
                     </button>
                 </div>
             </div>
+
+            <form method="POST" action="{{ route('dailyattandence.bulk-delete-month', request()->query()) }}" class="border border-danger rounded p-3 mb-3" style="background-color: #fff5f5; box-shadow: 0 3px 10px rgba(220, 53, 69, .14);" id="bulkDeleteMonthForm" onsubmit="return confirmMonthlyAttendanceDelete(this)">
+                @csrf
+                <div class="d-flex align-items-center mb-3">
+                    <span class="badge badge-danger p-2 mr-2"><i class="i-Close"></i></span>
+                    <div>
+                        <h5 class="text-danger font-weight-bold mb-0">Delete Attendance for an Entire Month</h5>
+                        <span class="small text-dark">Choose the month, class, and section to target.</span>
+                    </div>
+                </div>
+                <div class="d-flex align-items-end flex-wrap" style="gap: 10px;">
+                    <div class="form-group mb-0">
+                        <label for="bulkDeleteMonth">Month</label>
+                        <input type="month" name="month_year" id="bulkDeleteMonth" class="form-control form-control-sm" value="{{ now()->format('Y-m') }}" required>
+                    </div>
+                    <div class="form-group mb-0">
+                        <label for="bulkDeleteClass">Class</label>
+                        <select name="class_id" id="bulkDeleteClass" class="form-control form-control-sm">
+                            <option value="">All classes</option>
+                            @foreach($classes as $class)
+                                <option value="{{ $class->id }}">{{ $class->class_name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="form-group mb-0">
+                        <label for="bulkDeleteSection">Section</label>
+                        <select name="section_name" id="bulkDeleteSection" class="form-control form-control-sm">
+                            <option value="">All sections</option>
+                            @foreach($bulkDeleteSections as $section)
+                                <option value="{{ $section }}">{{ $section }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <button type="submit" class="btn btn-danger font-weight-bold shadow-sm">
+                        <i class="i-Close mr-1"></i> Delete Month Records
+                    </button>
+                </div>
+                <small class="form-text text-dark mt-2">
+                    Marks matching unlocked attendance records in the selected month as deleted. The date-range filter above remains unchanged. Locked records are skipped and shown in an alert.
+                </small>
+            </form>
 
             <form id="bulkDeleteAttendanceForm" method="POST" action="{{ route('dailyattandence.bulk-delete', request()->query()) }}">
                 @csrf
@@ -458,6 +518,12 @@
                             @if(request('section_name'))
                                 <input type="hidden" name="section_name" value="{{ request('section_name') }}">
                             @endif
+                            @if(request('history_class_id'))
+                                <input type="hidden" name="history_class_id" value="{{ request('history_class_id') }}">
+                            @endif
+                            @if(request('history_section_name'))
+                                <input type="hidden" name="history_section_name" value="{{ request('history_section_name') }}">
+                            @endif
                             <label class="mr-2 mb-0 small text-muted font-weight-bold text-nowrap">Show:</label>
                             <select name="per_page" class="form-control form-control-sm" style="width: 70px;" onchange="this.form.submit()">
                                 <option value="5" @selected(request('per_page', 5) == 5)>5</option>
@@ -584,6 +650,20 @@
             }
         }
     }
+
+    function confirmMonthlyAttendanceDelete(form) {
+        var month = form.querySelector('[name="month_year"]').value;
+        var classSelect = form.querySelector('[name="class_id"]');
+        var sectionSelect = form.querySelector('[name="section_name"]');
+        var classLabel = classSelect.value ? classSelect.options[classSelect.selectedIndex].text : 'all classes';
+        var sectionLabel = sectionSelect.value ? sectionSelect.options[sectionSelect.selectedIndex].text : 'all sections';
+
+        return confirm(
+            'Mark attendance for ' + month + ' in ' + classLabel + ', ' + sectionLabel +
+            ' as deleted? Locked records will be skipped; only unlocked records will be deleted.'
+        );
+    }
+
     updateCounts();
 
     function checkAttendanceBeforeSubmit(triggerElement) {
@@ -903,6 +983,7 @@
     document.getElementById('classSelectInput')?.addEventListener('change', function() {
         updateSectionDropdown(this, document.getElementById('sectionSelectInput'), 'Select section', true);
     });
+
 </script>
 
 <!-- Import Monthly Attendance Modal -->

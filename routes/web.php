@@ -557,6 +557,7 @@ Route::post('change_password', [Changepassword::class, 'create']);
     Route::post('dailyattandence-unlock/{attendance}',[AcademicAttendanceController::class, 'unlock'])->name('dailyattandence.unlock');
     Route::delete('dailyattandence-delete/{attendance}',[AcademicAttendanceController::class, 'destroy'])->name('dailyattandence.delete');
     Route::post('dailyattandence-bulk-delete',[AcademicAttendanceController::class, 'bulkDestroy'])->name('dailyattandence.bulk-delete');
+    Route::post('dailyattandence-bulk-delete-month',[AcademicAttendanceController::class, 'bulkDestroyMonth'])->name('dailyattandence.bulk-delete-month');
     Route::delete('dailyattandence-bulk-delete',[AcademicAttendanceController::class, 'bulkDestroy']);
     Route::post('dailyattandence-import',[AcademicAttendanceController::class, 'import'])->name('dailyattandence.import');
     Route::get('dailyattandence-sample-csv',[AcademicAttendanceController::class, 'sampleCsv'])->name('dailyattandence.sample-csv');

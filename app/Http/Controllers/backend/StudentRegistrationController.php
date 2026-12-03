@@ -217,11 +217,18 @@ public function downloadcertificate($id)
         }
 
         $classlist = DB::connection('dynamic')->table('classes')->select('class_name')->distinct()->get();
+        $sectionlist = DB::connection('dynamic')->table('classes')
+            ->whereNotNull('section_name')
+            ->where('section_name', '!=', '')
+            ->select('section_name')
+            ->distinct()
+            ->orderBy('section_name')
+            ->get();
         $archivedCount = DB::connection('dynamic')->table('student_registration')->where('is_archived', 1)->count();
         $currentCount = $this->activeStudentRegistrationQuery()->where('status', '=', 'r')->count();
         $nextYearCount = $this->nextYearStudentRegistrationQuery()->where('status', '=', 'r')->count();
 
-        return view('backend.student_registrations.index', compact('all_inquiry','classlist', 'archivedCount', 'activeTab', 'currentCount', 'nextYearCount'));
+        return view('backend.student_registrations.index', compact('all_inquiry','classlist', 'sectionlist', 'archivedCount', 'activeTab', 'currentCount', 'nextYearCount'));
     }
 
     public function next_year_student_registrations(Request $request)
@@ -1318,6 +1325,7 @@ public function downloadcertificate($id)
 		$form_number = $request->input('form_number');
 		$serial_number = $request->input('serial_number');
 		$class_name = $request->input('classname');
+		$section_name = $request->input('section_name');
 		$studentname = $request->input('student_name');
 		$application_for = $request->input('application_for');
 		$scholar_no = $request->input('scholar_no');
@@ -1331,6 +1339,7 @@ public function downloadcertificate($id)
 			'student_name' => $studentname,
 			'serial_number' => $serial_number,
 			'class_name' => $class_name,
+			'section_name' => $section_name,
 			'form_number' => $form_number,
 			'application_for' => $application_for,
 			'scholar_no' => $scholar_no,
@@ -1388,6 +1397,21 @@ public function downloadcertificate($id)
 			});
 		}
 
+		if (!empty($section_name)) {
+			$selectedSection = trim($section_name);
+			$hasNextYearSection = Schema::connection('dynamic')->hasColumn('student_registration', 'next_year_section');
+			$records1->where(function ($q) use ($selectedSection, $activeTab, $hasNextYearSection) {
+				if ($activeTab === 'next_year' && $hasNextYearSection) {
+					$q->where('next_year_section', $selectedSection)
+					  ->orWhere('section_name', $selectedSection)
+					  ->orWhere('json_str->section_name', $selectedSection);
+				} else {
+					$q->where('section_name', $selectedSection)
+					  ->orWhere('json_str->section_name', $selectedSection);
+				}
+			});
+		}
+
 		if (!empty($studentname)) {
 			$records1->where('student_name', 'like', '%' . trim($studentname) . '%');
 		}
@@ -1438,10 +1462,17 @@ public function downloadcertificate($id)
 
 		$all_inquiry = $records1->get();
 		$classlist = DB::connection('dynamic')->table('classes')->select('class_name')->distinct()->get();
+		$sectionlist = DB::connection('dynamic')->table('classes')
+			->whereNotNull('section_name')
+			->where('section_name', '!=', '')
+			->select('section_name')
+			->distinct()
+			->orderBy('section_name')
+			->get();
 		$archivedCount = DB::connection('dynamic')->table('student_registration')->where('is_archived', 1)->count();
 		$currentCount = $this->activeStudentRegistrationQuery()->where('status', '=', 'r')->count();
 		$nextYearCount = $this->nextYearStudentRegistrationQuery()->where('status', '=', 'r')->count();
-		return view('backend.student_registrations.index', compact('all_inquiry', 'jsonArr', 'classlist', 'archivedCount', 'activeTab', 'currentCount', 'nextYearCount'));
+		return view('backend.student_registrations.index', compact('all_inquiry', 'jsonArr', 'classlist', 'sectionlist', 'archivedCount', 'activeTab', 'currentCount', 'nextYearCount'));
 	}
 
 	
