@@ -106,7 +106,7 @@ class ScholarbusassignController extends Controller
             $stor_data[] = [
                 'id' => $data->id,
                 'student_name' => $data->student_name,
-                'student_check_value' => $add_stu->present_address,
+                'student_check_value' => $add_stu->present_address ?? '',
                 'stu_driver' =>  empty($add_stu->driver_name) ? '-' : $add_stu->driver_name,
                 'student_add' => empty($arr->studentaddcheck) ? '-' : $arr->studentaddcheck,
                 'form_number' => $data->form_number,

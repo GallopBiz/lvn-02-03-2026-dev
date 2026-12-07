@@ -1460,7 +1460,7 @@ class InquiryEntryController extends Controller
             $stor_data[] = [
                 'id' => $data1->id,
                 'student_name' => $data1->student_name,
-                'student_check_value' => $add_stu->present_address,
+                'student_check_value' => $add_stu->present_address ?? '',
                 'stu_driver' =>  empty($add_stu->driver_name) ? '-' : $add_stu->driver_name,
                 'student_add' => empty($arr->studentaddcheck) ? '-' : $arr->studentaddcheck,
                 'form_number' => $data1->form_number,
@@ -1484,7 +1484,7 @@ class InquiryEntryController extends Controller
             // $arr[] = $data->id;
         }
 
-        $data['stor_dat'] = $stor_data[0];
+        $data['stor_dat'] = $stor_data[0] ?? [];
         // echo"<pre>";print_r($data['stor_dat']);
         $data['checkBus'] = DB::connection('dynamic')->table('student_registration')->select('json_str')->where('id',$id)->get();
 // exit;
