@@ -44,10 +44,10 @@ class ExamController extends Controller
             'fail_percent' => 'nullable|numeric',
             'is_ser' => 'nullable|boolean',
             'class_ids' => 'required|array',
-            'class_ids.*' => 'required|integer|exists:classes,id',
+            'class_ids.*' => ['required', 'integer', Rule::exists('dynamic.classes', 'id')],
         ]);
 
-        DB::transaction(function () use ($validated, $request, $sessionYear) {
+        DB::connection('dynamic')->transaction(function () use ($validated, $request, $sessionYear) {
             $this->createExamRows(
                 $validated,
                 $sessionYear,
@@ -66,7 +66,7 @@ class ExamController extends Controller
         // Get unique classes by class_name, optionally filter by session_year if available in your classes table
         $classes = \App\Models\Classes::query()
             ->when(
-                \Schema::hasColumn('classes', 'session_year') && $currentSessionYear,
+                Schema::connection('dynamic')->hasColumn('classes', 'session_year') && $currentSessionYear,
                 function ($query) use ($currentSessionYear) {
                     $query->where('session_year', $currentSessionYear);
                 }
@@ -75,12 +75,13 @@ class ExamController extends Controller
             ->unique('class_name')
             ->values();
         $savedExamsQuery = \App\Models\Academic\Exam::with('classInfo');
-        if (Schema::hasColumn('academic_exam', 'deleted_at')) {
+        if (Schema::connection('dynamic')->hasColumn('academic_exam', 'deleted_at')) {
             $savedExamsQuery->whereNull('deleted_at');
         }
         $savedExams = $savedExamsQuery
             ->latest('id')
             ->get();
+        $marksStats = Exam::marksStatsByExamIds($savedExams->pluck('id')->all());
         $savedExamGroups = $savedExams
             ->groupBy(function ($exam) {
                 return $exam->exam_group_id ?: implode('|', [
@@ -95,13 +96,23 @@ class ExamController extends Controller
                     $exam->created_by,
                 ]);
             })
-            ->map(function ($group) {
+            ->map(function ($group) use ($marksStats) {
                 $first = $group->first();
                 $classNames = $group
                     ->pluck('classInfo.class_name')
                     ->filter()
                     ->unique()
                     ->implode(', ');
+
+                $entriesCount = 0;
+                $studentMarksCount = 0;
+                foreach ($group as $row) {
+                    $stat = $marksStats[(int) $row->id] ?? null;
+                    if ($stat) {
+                        $entriesCount += (int) ($stat['entries_count'] ?? 0);
+                        $studentMarksCount += (int) ($stat['student_marks_count'] ?? 0);
+                    }
+                }
 
                 return (object) [
                     'id' => $first->id,
@@ -112,6 +123,9 @@ class ExamController extends Controller
                     'session_year' => $first->session_year,
                     'class_names' => $classNames !== '' ? $classNames : '-',
                     'is_locked' => (bool) $group->contains(fn ($exam) => (int) ($exam->is_locked ?? 0) === 1),
+                    'has_marks' => ($entriesCount > 0 || $studentMarksCount > 0),
+                    'marks_entries_count' => $entriesCount,
+                    'student_marks_count' => $studentMarksCount,
                 ];
             })
             ->values();
@@ -177,9 +191,21 @@ class ExamController extends Controller
         $currentSessionYear = $this->resolveDynamicSessionYear($request) ?? $exam->session_year;
         $groupRows = $this->buildExamGroupQuery($exam)->with('classInfo')->get();
         $selectedClassIds = $groupRows->pluck('class_id')->filter()->unique()->values()->all();
+        $marksStats = Exam::marksStatsByExamIds($groupRows->pluck('id')->all());
+        $markedClassIds = $groupRows
+            ->filter(function ($row) use ($marksStats) {
+                $stat = $marksStats[(int) $row->id] ?? null;
+                return $stat && (($stat['entries_count'] ?? 0) > 0 || ($stat['student_marks_count'] ?? 0) > 0);
+            })
+            ->pluck('class_id')
+            ->filter()
+            ->map('intval')
+            ->unique()
+            ->values()
+            ->all();
         $classes = \App\Models\Classes::query()
             ->when(
-                \Schema::hasColumn('classes', 'session_year') && $currentSessionYear,
+                Schema::connection('dynamic')->hasColumn('classes', 'session_year') && $currentSessionYear,
                 function ($query) use ($currentSessionYear) {
                     $query->where('session_year', $currentSessionYear);
                 }
@@ -191,7 +217,7 @@ class ExamController extends Controller
 
         return view(
             'backend.AcademicsModules.exam_edit',
-            compact('exam', 'examTypes', 'classes', 'selectedClassIds', 'currentSessionYear')
+            compact('exam', 'examTypes', 'classes', 'selectedClassIds', 'markedClassIds', 'currentSessionYear')
         );
     }
 
@@ -223,20 +249,82 @@ class ExamController extends Controller
             'fail_percent' => 'nullable|numeric',
             'is_ser' => 'nullable|boolean',
             'class_ids' => 'required|array',
-            'class_ids.*' => 'required|integer|exists:classes,id',
+            'class_ids.*' => ['required', 'integer', Rule::exists('dynamic.classes', 'id')],
         ]);
 
-        DB::transaction(function () use ($seedExam, $validated, $request, $sessionYear) {
-            $this->buildExamGroupQuery($seedExam)->delete();
-            $this->createExamRows(
-                $validated,
-                $sessionYear,
-                $request->has('is_ser') ? 1 : 0,
-                $seedExam->created_by,
-                $seedExam->exam_group_id, // keep same group id when updating
-                (int) ($seedExam->is_locked ?? 0)
-            );
+        $newClassIds = array_values(array_unique(array_map('intval', $validated['class_ids'])));
+        $allExistingRows = $this->buildExamGroupQuery($seedExam)->get();
+        $existingRows = $allExistingRows->keyBy(fn ($row) => (int) $row->class_id);
+        $removedRows = $allExistingRows->filter(fn ($row) => !in_array((int) $row->class_id, $newClassIds, true));
+
+        if ($removedRows->isNotEmpty() && $this->examGroupHasMarks($removedRows->pluck('id')->all())) {
+            return redirect()
+                ->back()
+                ->withInput()
+                ->with('error', 'Cannot remove classes that already have marks entered for this exam.');
+        }
+
+        $examGroupId = $seedExam->exam_group_id ?: (string) Str::uuid();
+        $isSer = $request->has('is_ser') ? 1 : 0;
+        $isLocked = (int) ($seedExam->is_locked ?? 0);
+        $hasIsLocked = Schema::connection('dynamic')->hasColumn('academic_exam', 'is_locked');
+
+        $blockedByMarksDuringSave = false;
+        DB::connection('dynamic')->transaction(function () use (
+            $existingRows,
+            $removedRows,
+            $newClassIds,
+            $validated,
+            $sessionYear,
+            $examGroupId,
+            $isSer,
+            $isLocked,
+            $hasIsLocked,
+            $seedExam,
+            &$blockedByMarksDuringSave
+        ) {
+            if ($removedRows->isNotEmpty() && $this->examGroupHasMarks($removedRows->pluck('id')->all())) {
+                $blockedByMarksDuringSave = true;
+                return;
+            }
+
+            foreach ($newClassIds as $classId) {
+                $payload = [
+                    'exam_group_id' => $examGroupId,
+                    'exam_name' => $validated['exam_name'],
+                    'exam_title' => $validated['exam_title'] ?? null,
+                    'exam_type' => $validated['exam_type'],
+                    'max_marks_theory' => $validated['max_marks_theory'] ?? null,
+                    'max_marks_practical' => $validated['max_marks_practical'] ?? null,
+                    'fail_percent' => $validated['fail_percent'] ?? null,
+                    'is_ser' => $isSer,
+                    'class_id' => $classId,
+                    'session_year' => $sessionYear,
+                ];
+                if ($hasIsLocked) {
+                    $payload['is_locked'] = $isLocked;
+                }
+
+                if ($existingRows->has($classId)) {
+                    // Preserve existing row ID so saved marks & subject configs stay linked
+                    $existingRows->get($classId)->update($payload);
+                } else {
+                    $payload['created_by'] = $seedExam->created_by;
+                    Exam::create($payload);
+                }
+            }
+
+            foreach ($removedRows as $removedRow) {
+                $removedRow->delete();
+            }
         });
+
+        if ($blockedByMarksDuringSave) {
+            return redirect()
+                ->back()
+                ->withInput()
+                ->with('error', 'Cannot remove classes that already have marks entered for this exam.');
+        }
 
         return redirect()->route('academic.exams.create')->with('success', 'Exam updated successfully!');
     }
@@ -250,18 +338,38 @@ class ExamController extends Controller
                 ->with('error', 'This exam is locked. Unlock it before deleting.');
         }
 
-        $groupIds = $this->buildExamGroupQuery($exam)->pluck('id')->all();
-        if ($this->examGroupHasMarks($groupIds)) {
+        $deletedCount = 0;
+        $blockedByMarks = false;
+        $hasDeletedAt = Schema::connection('dynamic')->hasColumn('academic_exam', 'deleted_at');
+
+        DB::connection('dynamic')->transaction(function () use ($exam, $hasDeletedAt, &$deletedCount, &$blockedByMarks) {
+            $groupQuery = $this->buildExamGroupQuery($exam);
+            $groupRows = $groupQuery->get();
+            $groupIds = array_values(array_unique(array_merge(
+                [(int) $exam->id],
+                $groupRows->pluck('id')->map('intval')->all()
+            )));
+
+            if ($this->examGroupHasMarks($groupIds)) {
+                $blockedByMarks = true;
+                return;
+            }
+
+            if ($hasDeletedAt) {
+                $deletedCount = $this->buildExamGroupQuery($exam)->update(['deleted_at' => now()]);
+            } else {
+                foreach ($groupRows as $row) {
+                    if ($row->delete()) {
+                        $deletedCount++;
+                    }
+                }
+            }
+        });
+
+        if ($blockedByMarks) {
             return redirect()
                 ->route('academic.exams.create')
-                ->with('error', 'Cannot delete: marks already entered for this exam.');
-        }
-
-        $query = $this->buildExamGroupQuery($exam);
-        if (Schema::hasColumn('academic_exam', 'deleted_at')) {
-            $deletedCount = $query->update(['deleted_at' => now()]);
-        } else {
-            $deletedCount = $query->delete();
+                ->with('error', 'Cannot delete: marks have already been entered for students in this exam.');
         }
 
         return redirect()
@@ -271,7 +379,7 @@ class ExamController extends Controller
 
     public function toggleLock($id)
     {
-        if (!Schema::hasColumn('academic_exam', 'is_locked')) {
+        if (!Schema::connection('dynamic')->hasColumn('academic_exam', 'is_locked')) {
             return redirect()
                 ->route('academic.exams.create')
                 ->with('error', 'Exam lock column is missing. Please run migrations first.');
@@ -317,7 +425,7 @@ class ExamController extends Controller
         ];
 
         $newId = null;
-        DB::transaction(function () use ($payload, $sessionYear, $seedExam, &$newId) {
+        DB::connection('dynamic')->transaction(function () use ($payload, $sessionYear, $seedExam, &$newId) {
             $newId = $this->createExamRows($payload, $sessionYear, (int) $seedExam->is_ser, auth()->id());
         });
 
@@ -375,7 +483,7 @@ class ExamController extends Controller
         $skippedRows = 0;
         $lastNewId = null;
 
-        DB::transaction(function () use (
+        DB::connection('dynamic')->transaction(function () use (
             $sourceExams,
             $sourceIdToTargetId,
             $targetSession,
@@ -462,7 +570,7 @@ class ExamController extends Controller
                 'session_year' => $sessionYear,
                 'created_by' => $createdBy,
             ];
-            if (Schema::hasColumn('academic_exam', 'is_locked')) {
+            if (Schema::connection('dynamic')->hasColumn('academic_exam', 'is_locked')) {
                 $payload['is_locked'] = $isLocked;
             }
             $created = Exam::create($payload);
@@ -518,7 +626,7 @@ class ExamController extends Controller
 
     private function isExamGroupLocked(Exam $exam): bool
     {
-        if (!Schema::hasColumn('academic_exam', 'is_locked')) {
+        if (!Schema::connection('dynamic')->hasColumn('academic_exam', 'is_locked')) {
             return false;
         }
 
@@ -529,37 +637,7 @@ class ExamController extends Controller
 
     private function examGroupHasMarks(array $examIds): bool
     {
-        $examIds = array_values(array_filter(array_map('intval', $examIds)));
-        if (count($examIds) === 0) {
-            return false;
-        }
-
-        // Marks table used in this codebase that contains exam_id:
-        // - previosly_saved_marks_entry.exam_id (string)
-        // - academic_exam_subject_marks.exam_id (bigint)
-        $has = false;
-
-        if (Schema::hasTable('previosly_saved_marks_entry') && Schema::hasColumn('previosly_saved_marks_entry', 'exam_id')) {
-            $has = DB::table('previosly_saved_marks_entry')
-                ->whereIn('exam_id', array_map('strval', $examIds))
-                ->where(function ($q) {
-                    if (Schema::hasColumn('previosly_saved_marks_entry', 'is_delete')) {
-                        $q->where('is_delete', 0);
-                    }
-                })
-                ->exists();
-        }
-        if ($has) {
-            return true;
-        }
-
-        if (Schema::hasTable('academic_exam_subject_marks') && Schema::hasColumn('academic_exam_subject_marks', 'exam_id')) {
-            $has = DB::table('academic_exam_subject_marks')
-                ->whereIn('exam_id', $examIds)
-                ->exists();
-        }
-
-        return $has;
+        return Exam::hasMarksEntered($examIds);
     }
 
     /**

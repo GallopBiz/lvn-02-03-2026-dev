@@ -3,6 +3,21 @@
 @section('content')
 <div class="container">
     <h2>Edit Exam</h2>
+    @if(session('success'))
+        <div class="alert alert-success mt-2">{{ session('success') }}</div>
+    @endif
+    @if(session('error'))
+        <div class="alert alert-danger mt-2">{{ session('error') }}</div>
+    @endif
+    @if($errors->any())
+        <div class="alert alert-danger mt-2">
+            <ul class="mb-0">
+                @foreach($errors->all() as $err)
+                    <li>{{ $err }}</li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
     <form method="POST" action="{{ route('academic.exams.update', $exam->id) }}">
         @csrf
         @method('PUT')
@@ -71,22 +86,40 @@
             </div>
             <div class="col-md-6">
                 <label>Applicable to these Classes:</label>
+                @php
+                    $oldClassIds = old('class_ids', $selectedClassIds ?? []);
+                    $lockedClassIds = $markedClassIds ?? [];
+                @endphp
+                @if(!empty($lockedClassIds))
+                    <p class="text-muted small mb-1">Classes marked <strong>Marks entered</strong> cannot be removed because student marks exist for them.</p>
+                @endif
                 <div class="border p-2" style="max-height: 350px; overflow-y: auto;">
-                    @php
-                        $oldClassIds = old('class_ids', $selectedClassIds ?? []);
-                    @endphp
                     @foreach($classes as $class)
+                        @php
+                            $hasMarksForClass = in_array((int) $class->id, $lockedClassIds, true);
+                            $isChecked = $hasMarksForClass || in_array($class->id, $oldClassIds);
+                        @endphp
                         <div class="form-check d-flex align-items-center justify-content-between">
                             <div>
+                                @if($hasMarksForClass)
+                                    <input type="hidden" name="class_ids[]" value="{{ $class->id }}">
+                                @endif
                                 <input
                                     type="checkbox"
                                     class="form-check-input"
-                                    name="class_ids[]"
+                                    @unless($hasMarksForClass) name="class_ids[]" @endunless
                                     value="{{ $class->id }}"
                                     id="class_{{ $class->id }}"
-                                    {{ in_array($class->id, $oldClassIds) ? 'checked' : '' }}
+                                    {{ $isChecked ? 'checked' : '' }}
+                                    {{ $hasMarksForClass ? 'disabled' : '' }}
+                                    @if($hasMarksForClass) title="Student marks entered for this class; cannot be removed" @endif
                                 >
-                                <label class="form-check-label" for="class_{{ $class->id }}">{{ $class->class_name }}</label>
+                                <label class="form-check-label" for="class_{{ $class->id }}">
+                                    {{ $class->class_name }}
+                                    @if($hasMarksForClass)
+                                        <span class="badge bg-warning text-dark ms-1">Marks entered</span>
+                                    @endif
+                                </label>
                             </div>
                         </div>
                     @endforeach

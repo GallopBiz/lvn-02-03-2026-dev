@@ -146,19 +146,41 @@
                                 </select>
                             </div>
 
+                            @php
+                                $isOrphanedEditExam = !empty($stream_master) && empty($stream_master->Exammaster);
+                            @endphp
                             <div class="form-group mb-3">
                                 <label for="exam_name">Term/Exam:</label>
-                                <select required name="exam_name" class="form-control" id="exam_name" @if (!empty($stream_master)) disabled @endif>
-                                    @if (!empty($stream_master))
+                                <select required name="exam_name" class="form-control" id="exam_name" @if (!empty($stream_master) && !$isOrphanedEditExam) disabled @endif>
+                                    @if (!empty($stream_master) && !$isOrphanedEditExam)
                                         @foreach ($examslist as $exam)
                                             @if ($exam->id == $stream_master->exam_id)
                                                 <option selected value="{{ $exam->id }}">{{ $exam->exam_name }}</option>
                                             @endif
                                         @endforeach
+                                    @elseif ($isOrphanedEditExam)
+                                        @php
+                                            $editClassExams = collect($examslist)->filter(function ($exam) use ($stream_master) {
+                                                return (string) ($exam->marks_class_id ?? '') === (string) $stream_master->class_id
+                                                    || (string) ($exam->class_id ?? '') === (string) $stream_master->class_id;
+                                            })->unique('id')->values();
+                                            if ($editClassExams->isEmpty()) {
+                                                $editClassExams = collect($examslist)->unique('id')->values();
+                                            }
+                                        @endphp
+                                        <option value="">-- Missing Exam (#{{ $stream_master->exam_id }}): Please select valid exam --</option>
+                                        @foreach ($editClassExams as $exam)
+                                            <option value="{{ $exam->id }}">{{ $exam->exam_name }}</option>
+                                        @endforeach
                                     @else
                                         <option value="">-- Please select class first --</option>
                                     @endif
                                 </select>
+                                @if ($isOrphanedEditExam)
+                                    <small class="text-danger font-weight-bold d-block mt-1">
+                                        Original exam record (#{{ $stream_master->exam_id }}) was deleted or replaced. Select the matching exam above and click Update to re-link.
+                                    </small>
+                                @endif
                             </div>
 
                             <div id="non_academic_notice" class="alert alert-success py-2 px-3 mb-3 d-none">
@@ -270,7 +292,8 @@
                                                     $tLastName = $streams->Teacher->last_name ?? '';
                                                     $tFullName = trim($tFirstName . ' ' . $tLastName);
                                                     $tEmpCode = $streams->Teacher->biometricDetails->ess_emp_code ?? '';
-                                                    $examName = $streams->Exammaster->exam_name ?? '-';
+                                                    $isMissingExam = empty($streams->Exammaster) && !empty($streams->exam_id);
+                                                    $examName = $streams->Exammaster->exam_name ?? ($isMissingExam ? 'Missing Exam (#' . $streams->exam_id . ')' : '-');
                                                     $className = $streams->Class->class_name ?? '-';
                                                     $sectionName = $streams->section_name ?? '-';
                                                     $subjectName = $streams->Subject->subject_name ?? '-';
@@ -305,7 +328,15 @@
                                                             <span class="text-muted">-</span>
                                                         @endif
                                                     </td>
-                                                    <td class="uperletter">{{ $examName }}</td>
+                                                    <td class="uperletter">
+                                                        @if($isMissingExam)
+                                                            <span class="badge badge-warning text-dark" title="The linked exam record was deleted or replaced; click Edit to re-link.">
+                                                                {{ $examName }}
+                                                            </span>
+                                                        @else
+                                                            {{ $examName }}
+                                                        @endif
+                                                    </td>
                                                     <td>{{ $className }}</td>
                                                     <td>{{ $sectionName }}</td>
                                                     <td class="uperletter">{{ $subjectName }}</td>
@@ -2100,6 +2131,10 @@
 
     function handleUpdateData(event) {
         event.preventDefault();
+        if (!$('#exam_name').prop('disabled') && !$('#exam_name').val()) {
+            toastr.error("Please select a valid Term/Exam before updating.", "Required");
+            return;
+        }
         if (!validateObtainedMarks()) {
             return;
         }

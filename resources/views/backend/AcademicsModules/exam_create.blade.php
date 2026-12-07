@@ -462,6 +462,13 @@
                                             <i class="fas fa-unlock-alt" style="margin-right: 4px;"></i> Unlocked
                                         </span>
                                     @endif
+                                    @if(!empty($exam->has_marks))
+                                        <div class="mt-1">
+                                            <span class="badge badge-soft-indigo px-2 py-1 rounded-pill d-inline-flex align-items-center" title="Student marks entered — exam cannot be deleted">
+                                                <i class="fas fa-shield-alt" style="margin-right: 4px;"></i> Marks Entered
+                                            </span>
+                                        </div>
+                                    @endif
                                 </td>
                                 <td class="text-center text-nowrap">
                                     <div class="action-group justify-content-center">
@@ -498,6 +505,10 @@
                                         @if(Route::has('academic.exams.destroy'))
                                             @if(!empty($exam->is_locked))
                                                 <button type="button" class="btn btn-sm btn-outline-danger action-btn" disabled title="Locked exams cannot be deleted">
+                                                    <i class="fas fa-trash-alt mr-1"></i> Delete
+                                                </button>
+                                            @elseif(!empty($exam->has_marks))
+                                                <button type="button" class="btn btn-sm btn-outline-danger action-btn" disabled title="Cannot delete: marks have already been entered for students in this exam">
                                                     <i class="fas fa-trash-alt mr-1"></i> Delete
                                                 </button>
                                             @else
