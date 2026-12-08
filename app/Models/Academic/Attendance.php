@@ -6,6 +6,7 @@ use App\Models\Classname;
 use App\Models\HrmsEmployee;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 
 class Attendance extends Model
 {
@@ -46,8 +47,14 @@ class Attendance extends Model
 
     public function setTeacherIdAttribute($value)
     {
-        $this->attributes['Teacher_id'] = $value;
-        unset($this->attributes['teacher_id']);
+        $conn = $this->getConnectionName() ?: config('database.default');
+        if (Schema::connection($conn)->hasColumn($this->getTable(), 'Teacher_id')) {
+            $this->attributes['Teacher_id'] = $value;
+            unset($this->attributes['teacher_id']);
+        } else {
+            $this->attributes['teacher_id'] = $value;
+            unset($this->attributes['Teacher_id']);
+        }
     }
 
     public function details()

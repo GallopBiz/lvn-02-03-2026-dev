@@ -15,6 +15,8 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
 {
     use DatabaseTransactions;
 
+    protected $connectionsToTransact = ['mysql', 'dynamic'];
+
     protected $createdStudentIds = [];
 
     protected function setUp(): void
@@ -456,5 +458,377 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
 
         $this->assertContains($attA->id, $recordsAdmin, 'Admin should be able to view Teacher A attendance.');
         $this->assertContains($attB->id, $recordsAdmin, 'Admin should be able to view Teacher B attendance.');
+    }
+
+    public function test_empty_section_check_does_not_leak_another_sections_already_marked_alert()
+    {
+        $this->withoutMiddleware([\App\Http\Middleware\CheckMenuPermission::class]);
+
+        $admin = \App\Models\User::first() ?: new class extends \App\Models\User {
+            public $id = 9999;
+            public $name = 'Admin User';
+            public $role = 'Admin';
+            public $type = 'a';
+        };
+        $this->actingAs($admin, 'web');
+
+        $classRow = Classes::where('class_name', '06')->where('section_name', 'Aryabhatta')->first()
+            ?: Classes::where('class_name', '06')->first();
+        if (!$classRow) {
+            $this->markTestSkipped('Class 06 fixture missing.');
+        }
+
+        Attendance::whereDate('attendance_date', '2026-12-08')
+            ->where('class_name', '06')
+            ->delete();
+
+        Attendance::create([
+            'Teacher_id' => 101,
+            'class_id' => (string) $classRow->id,
+            'class_name' => '06',
+            'section_name' => 'Aryabhatta',
+            'attendance_date' => '2026-12-08',
+            'academic_session' => '2025-2026',
+            'total_students' => 10,
+            'present_count' => 10,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+
+        $controller = app(AttendanceController::class);
+
+        // Selecting Class 06 with empty section_name must NOT report Aryabhatta as already marked
+        $emptySectionReq = Request::create(route('dailyattandence.check-marked'), 'GET', [
+            'date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'section_name' => '',
+        ]);
+        $emptyRes = $controller->checkMarked($emptySectionReq)->getData(true);
+        $this->assertFalse($emptyRes['already_marked'], 'Empty section_name must not match another section.');
+
+        $pageRes = $this->get(route('dailyattandence', [
+            'date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'section_name' => '',
+        ]));
+        $pageRes->assertStatus(200)
+            ->assertDontSee('Duplicate attendance submission is disabled', false);
+
+        // Explicit Aryabhatta check MUST report already_marked = true
+        $aryaReq = Request::create(route('dailyattandence.check-marked'), 'GET', [
+            'date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'section_name' => 'Aryabhatta',
+        ]);
+        $this->assertTrue($controller->checkMarked($aryaReq)->getData(true)['already_marked']);
+
+        // Explicit Kautilya check MUST report already_marked = false
+        $kautReq = Request::create(route('dailyattandence.check-marked'), 'GET', [
+            'date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'section_name' => 'Kautilya',
+        ]);
+        $this->assertFalse($controller->checkMarked($kautReq)->getData(true)['already_marked']);
+    }
+
+    public function test_three_teachers_can_independently_mark_three_sections_of_same_class_on_same_date()
+    {
+        $this->withoutMiddleware([\App\Http\Middleware\CheckMenuPermission::class]);
+
+        $classRow = Classes::where('class_name', '06')->first();
+        if (!$classRow) {
+            $this->markTestSkipped('Class 06 fixture missing.');
+        }
+
+        $sections = ['Aryabhatta', 'Kautilya', 'Ramanujan'];
+        $teacherIds = [201, 202, 203];
+
+        TeacherSubject::whereIn('teacher_id', $teacherIds)->delete();
+        Attendance::whereDate('attendance_date', '2026-12-08')
+            ->where('class_name', '06')
+            ->delete();
+
+        $studentsBySection = [];
+        foreach ($sections as $idx => $section) {
+            $tid = $teacherIds[$idx];
+            TeacherSubject::create([
+                'teacher_id' => $tid,
+                'class_id' => (string) $classRow->id,
+                'section_name' => $section,
+                'role' => 'Class Teacher',
+                'is_delete' => 0,
+            ]);
+
+            $stu = new Student_registration();
+            $stu->class_id = (string) $classRow->id;
+            $stu->class_name = '06';
+            $stu->section_name = $section;
+            $stu->student_name = 'Section Test Student ' . $section;
+            $stu->form_number = 'SEC_TEST_' . $section . '_' . uniqid();
+            $stu->registration_date = '2026-04-01';
+            $stu->save();
+            $this->createdStudentIds[] = $stu->id;
+            $studentsBySection[$section] = $stu;
+        }
+
+        foreach ($sections as $idx => $section) {
+            $teacher = $this->createTeacher($teacherIds[$idx], 'Teacher ' . $section, 'Academic');
+            $this->actingAs($teacher, 'staff');
+            session(['auth_portal' => 'staff']);
+
+            $res = $this->from(route('dailyattandence'))->post(route('dailyattandence'), [
+                'attendance_date' => '2026-12-08',
+                'class_id' => (string) $classRow->id,
+                'class_name' => '06',
+                'section_name' => $section,
+                'academic_session' => '2025-2026',
+                'attendance' => [
+                    (string) $studentsBySection[$section]->id => 'present',
+                ],
+            ]);
+
+            $res->assertSessionHas('success', 'Attendance saved successfully.');
+            $this->assertDatabaseHas('academic_attendance', [
+                'Teacher_id' => $teacherIds[$idx],
+                'class_id' => (string) $classRow->id,
+                'section_name' => $section,
+                'attendance_date' => '2026-12-08',
+                'is_delete' => 0,
+            ]);
+        }
+
+        // Duplicate submission for the SAME class + section + date must still be blocked
+        $firstTeacher = $this->createTeacher($teacherIds[0], 'Teacher Aryabhatta', 'Academic');
+        $this->actingAs($firstTeacher, 'staff');
+        session(['auth_portal' => 'staff']);
+
+        $dupRes = $this->from(route('dailyattandence'))->post(route('dailyattandence'), [
+            'attendance_date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'class_name' => '06',
+            'section_name' => 'Aryabhatta',
+            'academic_session' => '2025-2026',
+            'attendance' => [
+                (string) $studentsBySection['Aryabhatta']->id => 'present',
+            ],
+        ]);
+        $dupRes->assertSessionHas('error', 'Attendance has already been submitted for this date.');
+    }
+
+    public function test_section_access_edit_before_lock_locked_protection_and_cross_section_overwrite_prevention()
+    {
+        $this->withoutMiddleware([\App\Http\Middleware\CheckMenuPermission::class]);
+
+        $classRow = Classes::where('class_name', '06')->first();
+        if (!$classRow) {
+            $this->markTestSkipped('Class 06 fixture missing.');
+        }
+
+        $teacherArya = $this->createTeacher(301, 'Teacher Aryabhatta', 'Academic');
+        $teacherKaut = $this->createTeacher(302, 'Teacher Kautilya', 'Academic');
+
+        TeacherSubject::whereIn('teacher_id', [301, 302])->delete();
+        // Teacher 301: Class Teacher ONLY for Class 06 Aryabhatta (and Subject/Regular Teacher for Kautilya)
+        TeacherSubject::create([
+            'teacher_id' => 301,
+            'class_id' => (string) $classRow->id,
+            'section_name' => 'Aryabhatta',
+            'role' => 'Class Teacher',
+            'is_delete' => 0,
+        ]);
+        TeacherSubject::create([
+            'teacher_id' => 301,
+            'class_id' => (string) $classRow->id,
+            'section_name' => 'Kautilya',
+            'role' => 'Regular Teacher',
+            'is_delete' => 0,
+        ]);
+        TeacherSubject::create([
+            'teacher_id' => 302,
+            'class_id' => (string) $classRow->id,
+            'section_name' => 'Kautilya',
+            'role' => 'Class Teacher',
+            'is_delete' => 0,
+        ]);
+
+        Attendance::whereDate('attendance_date', '2026-12-08')->where('class_name', '06')->delete();
+
+        $stuArya = new Student_registration();
+        $stuArya->class_id = (string) $classRow->id;
+        $stuArya->class_name = '06';
+        $stuArya->section_name = 'Aryabhatta';
+        $stuArya->student_name = 'Arya Student Guard';
+        $stuArya->form_number = 'GUARD_ARYA_' . uniqid();
+        $stuArya->registration_date = '2026-04-01';
+        $stuArya->save();
+        $this->createdStudentIds[] = $stuArya->id;
+
+        $stuKaut = new Student_registration();
+        $stuKaut->class_id = (string) $classRow->id;
+        $stuKaut->class_name = '06';
+        $stuKaut->section_name = 'Kautilya';
+        $stuKaut->student_name = 'Kaut Student Guard';
+        $stuKaut->form_number = 'GUARD_KAUT_' . uniqid();
+        $stuKaut->registration_date = '2026-04-01';
+        $stuKaut->save();
+        $this->createdStudentIds[] = $stuKaut->id;
+
+        // 1. Teacher 301 marks Aryabhatta & Teacher 302 marks Kautilya on same date
+        $this->actingAs($teacherArya, 'staff');
+        session(['auth_portal' => 'staff']);
+        $this->from(route('dailyattandence'))->post(route('dailyattandence'), [
+            'attendance_date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'class_name' => '06',
+            'section_name' => 'Aryabhatta',
+            'academic_session' => '2025-2026',
+            'attendance' => [(string) $stuArya->id => 'present'],
+        ])->assertSessionHas('success');
+
+        $attArya = Attendance::where('Teacher_id', 301)->where('section_name', 'Aryabhatta')->whereDate('attendance_date', '2026-12-08')->firstOrFail();
+
+        $this->actingAs($teacherKaut, 'staff');
+        session(['auth_portal' => 'staff']);
+        $this->from(route('dailyattandence'))->post(route('dailyattandence'), [
+            'attendance_date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'class_name' => '06',
+            'section_name' => 'Kautilya',
+            'academic_session' => '2025-2026',
+            'attendance' => [(string) $stuKaut->id => 'present'],
+        ])->assertSessionHas('success');
+
+        $attKaut = Attendance::where('Teacher_id', 302)->where('section_name', 'Kautilya')->whereDate('attendance_date', '2026-12-08')->firstOrFail();
+
+        // 2. Teacher 301 (Class Teacher of Aryabhatta) CANNOT mark or modify Kautilya (403)
+        $this->actingAs($teacherArya, 'staff');
+        session(['auth_portal' => 'staff']);
+        $this->from(route('dailyattandence'))->post(route('dailyattandence'), [
+            'attendance_date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'class_name' => '06',
+            'section_name' => 'Kautilya',
+            'academic_session' => '2025-2026',
+            'attendance' => [(string) $stuKaut->id => 'absent'],
+        ])->assertStatus(403);
+
+        // Tampering with Kautilya's attendance_id is also blocked (404 from accessibleAttendanceQuery)
+        $this->from(route('dailyattandence'))->post(route('dailyattandenceUpdateInfo'), [
+            'attendance_id' => $attKaut->id,
+            'attendance_date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'class_name' => '06',
+            'section_name' => 'Kautilya',
+            'academic_session' => '2025-2026',
+            'attendance' => [(string) $stuKaut->id => 'absent'],
+        ])->assertStatus(404);
+
+        // Tampering with own Aryabhatta attendance_id while submitting Kautilya section is blocked (403)
+        $this->from(route('dailyattandence'))->post(route('dailyattandenceUpdateInfo'), [
+            'attendance_id' => $attArya->id,
+            'attendance_date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'class_name' => '06',
+            'section_name' => 'Kautilya',
+            'academic_session' => '2025-2026',
+            'attendance' => [(string) $stuKaut->id => 'absent'],
+        ])->assertStatus(403);
+
+        // Kautilya record remains intact (present_count = 1, absent_count = 0)
+        $attKaut->refresh();
+        $this->assertEquals(1, $attKaut->present_count);
+        $this->assertEquals(0, $attKaut->absent_count);
+
+        // 3. Before locking: Teacher 301 CAN modify own unlocked Aryabhatta attendance
+        $this->from(route('dailyattandence'))->post(route('dailyattandenceUpdateInfo'), [
+            'attendance_id' => $attArya->id,
+            'attendance_date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'class_name' => '06',
+            'section_name' => 'Aryabhatta',
+            'academic_session' => '2025-2026',
+            'attendance' => [(string) $stuArya->id => 'absent'],
+        ])->assertSessionHas('success');
+
+        $attArya->refresh();
+        $this->assertEquals(0, $attArya->present_count);
+        $this->assertEquals(1, $attArya->absent_count);
+
+        // 4. After locking: Teacher 301 CANNOT modify locked Aryabhatta attendance
+        $this->post(route('dailyattandence.lock', $attArya->id))->assertSessionHas('success');
+        $attArya->refresh();
+        $this->assertTrue((bool) $attArya->is_locked);
+
+        $this->from(route('dailyattandence'))->post(route('dailyattandenceUpdateInfo'), [
+            'attendance_id' => $attArya->id,
+            'attendance_date' => '2026-12-08',
+            'class_id' => (string) $classRow->id,
+            'class_name' => '06',
+            'section_name' => 'Aryabhatta',
+            'academic_session' => '2025-2026',
+            'attendance' => [(string) $stuArya->id => 'present'],
+        ])->assertSessionHas('error');
+
+        $attArya->refresh();
+        $this->assertEquals(0, $attArya->present_count);
+        $this->assertEquals(1, $attArya->absent_count);
+    }
+
+    public function test_class_07_row_with_class_id_10_does_not_trigger_already_exists_for_class_10()
+    {
+        $this->withoutMiddleware([\App\Http\Middleware\CheckMenuPermission::class]);
+
+        $class07 = Classes::firstOrCreate(
+            ['id' => 10],
+            ['class_name' => '07', 'section_name' => 'Aryabhatta']
+        );
+        $class10 = Classes::where('class_name', '10')->where('section_name', 'Aryabhatta')->first()
+            ?: Classes::where('class_name', '10')->first();
+
+        if (!$class10) {
+            $this->markTestSkipped('Class 10 fixture missing.');
+        }
+
+        $teacherClass10 = $this->createTeacher(89, 'Teacher RD_255', 'Academic');
+        TeacherSubject::where('teacher_id', 89)->delete();
+        TeacherSubject::create([
+            'teacher_id' => 89,
+            'class_id' => (string) $class10->id,
+            'section_name' => 'Aryabhatta',
+            'role' => 'Class Teacher',
+            'is_delete' => 0,
+        ]);
+
+        Attendance::whereDate('attendance_date', '2026-09-01')
+            ->whereIn('class_name', ['07', '10'])
+            ->delete();
+
+        // Class 07 Aryabhatta attendance recorded with class_id = 10
+        Attendance::create([
+            'Teacher_id' => 55,
+            'class_id' => (string) $class07->id,
+            'class_name' => $class07->class_name,
+            'section_name' => 'Aryabhatta',
+            'attendance_date' => '2026-09-01',
+            'academic_session' => '2026-2027',
+            'total_students' => 5,
+            'present_count' => 5,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+
+        $this->actingAs($teacherClass10, 'staff');
+        session(['auth_portal' => 'staff']);
+
+        $controller = app(AttendanceController::class);
+        $req = Request::create(route('dailyattandence.check-marked'), 'GET', [
+            'date' => '2026-09-01',
+            'class_id' => (string) $class10->id,
+            'section_name' => 'Aryabhatta',
+        ]);
+        $res = $controller->checkMarked($req)->getData(true);
+        $this->assertFalse($res['already_marked'], 'Class 07 (class_id=10) must not collide with Class 10.');
     }
 }

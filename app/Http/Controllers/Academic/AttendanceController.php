@@ -38,6 +38,28 @@ class AttendanceController extends Controller
         if ($isStaffUser) {
             $assignedSubjects = $this->accessibleTeacherSubjects(true)->get();
             if ($assignedSubjects->isNotEmpty()) {
+                if (!empty($filters['class_id']) && empty($filters['section_name'])) {
+                    $selectedClassObj = $this->resolveClass($filters['class_id']);
+                    $selectedClassName = optional($selectedClassObj)->class_name ?: (string) $filters['class_id'];
+                    $selectedClassIds = Classes::query()
+                        ->where('class_name', $selectedClassName)
+                        ->pluck('id')
+                        ->push($filters['class_id'])
+                        ->map(fn ($id) => (string) $id)
+                        ->unique()
+                        ->values()
+                        ->all();
+
+                    $matchingAssignment = $assignedSubjects->first(function ($row) use ($selectedClassIds, $selectedClassName) {
+                        return in_array((string) $row->class_id, $selectedClassIds, true)
+                            || (string) $row->class_id === (string) $selectedClassName;
+                    });
+                    if ($matchingAssignment) {
+                        $filters['class_id'] = $matchingAssignment->class_id;
+                        $filters['section_name'] = $matchingAssignment->section_name;
+                    }
+                }
+
                 if (empty($filters['class_id']) || !$this->canStaffAccessClassSection($filters['class_id'], $filters['section_name'], true)) {
                     $firstAssignment = $assignedSubjects->first();
                     $filters['class_id'] = $firstAssignment->class_id;
@@ -101,7 +123,7 @@ class AttendanceController extends Controller
         }
 
         $existingAttendance = null;
-        if (!$editingAttendance && !empty($filters['date']) && !empty($filters['class_id'])) {
+        if (!$editingAttendance && !empty($filters['date']) && !empty($filters['class_id']) && !empty($filters['section_name'])) {
             $existingAttendance = $this->findExistingAttendance(
                 $filters['date'],
                 $filters['class_id'],
@@ -242,7 +264,7 @@ class AttendanceController extends Controller
             }
         }
 
-        if (empty($date) || (empty($classId) && empty($teacherId))) {
+        if (empty($date) || empty($classId) || trim((string) $sectionName) === '' || strcasecmp(trim((string) $sectionName), 'All') === 0) {
             return response()->json([
                 'already_marked' => false,
             ]);
@@ -273,45 +295,60 @@ class AttendanceController extends Controller
 
     public function findExistingAttendance(?string $date, $classId, ?string $sectionName = null, ?string $session = null, ?int $excludeId = null, ?int $teacherId = null): ?Attendance
     {
-        if (empty($date)) {
+        $normalizedSection = trim((string) $sectionName);
+        if (empty($date) || empty($classId) || $normalizedSection === '' || strcasecmp($normalizedSection, 'All') === 0) {
             return null;
         }
 
-        if ($teacherId === null && $this->isStaffAttendanceUser()) {
-            $teacherId = $this->staffEmployeeId();
-        }
+        $class = $this->resolveClass($classId);
+        $className = optional($class)->class_name ?: (string) $classId;
+        $classNameAliases = collect([
+            $className,
+            ltrim((string) $className, '0'),
+            is_numeric($className) ? sprintf('%02d', (int) $className) : null,
+        ])
+            ->map(fn ($v) => strtolower(trim((string) $v)))
+            ->filter(fn ($v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
 
-        if (empty($classId) && empty($teacherId)) {
-            return null;
-        }
+        $classIds = Classes::query()
+            ->where('class_name', $className)
+            ->pluck('id')
+            ->push($classId)
+            ->filter()
+            ->map(fn ($id) => (string) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        // Avoid matching class_id = '10' (e.g. classes.id = 10 for Class 07) against Class 10
+        $classNameCollidesWithOtherId = is_numeric($className)
+            && Classes::query()
+                ->where('id', (int) $className)
+                ->where('class_name', '!=', $className)
+                ->exists();
 
         $query = Attendance::query()
             ->where('is_delete', 0)
-            ->whereDate('attendance_date', $date);
-
-        if ($teacherId && (empty($classId) || empty($sectionName))) {
-            $query->where(function ($tq) use ($teacherId) {
-                $tq->where('Teacher_id', $teacherId)
-                    ->orWhere('teacher_id', $teacherId);
-            });
-        }
-
-        if (!empty($classId)) {
-            $class = $this->resolveClass($classId);
-            $className = optional($class)->class_name ?: (string) $classId;
-            $classIds = Classes::query()->where('class_name', $className)->pluck('id')->push($classId)->filter()->unique()->values();
-
-            $query->where(function ($q) use ($classIds, $className, $classId) {
-                $q->whereIn('class_id', $classIds)
-                    ->orWhere('class_id', $className)
-                    ->orWhere('class_id', (string) $classId)
-                    ->orWhere('class_name', $className);
-            });
-
-            if (!empty($sectionName)) {
-                $query->where('section_name', $sectionName);
-            }
-        }
+            ->whereDate('attendance_date', $date)
+            ->where(function ($q) use ($classIds, $classNameAliases, $className, $classId, $classNameCollidesWithOtherId) {
+                $q->whereIn(DB::raw("LOWER(TRIM(COALESCE(class_name, '')))"), $classNameAliases)
+                    ->orWhere(function ($legacy) use ($classIds, $className, $classId, $classNameCollidesWithOtherId) {
+                        $legacy->where(function ($emptyName) {
+                            $emptyName->whereNull('class_name')
+                                ->orWhere('class_name', '');
+                        })->where(function ($cidQuery) use ($classIds, $className, $classId, $classNameCollidesWithOtherId) {
+                            $cidQuery->whereIn('class_id', $classIds)
+                                ->orWhere('class_id', (string) $classId);
+                            if (!$classNameCollidesWithOtherId) {
+                                $cidQuery->orWhere('class_id', $className);
+                            }
+                        });
+                    });
+            })
+            ->whereRaw("LOWER(TRIM(COALESCE(section_name, ''))) = ?", [strtolower($normalizedSection)]);
 
         if ($excludeId) {
             $query->where('id', '!=', $excludeId);
@@ -377,6 +414,7 @@ class AttendanceController extends Controller
             $classObj = $this->resolveClass($validated['class_id']);
             $validated['class_name'] = optional($classObj)->class_name ?: (string) $validated['class_id'];
         }
+        $validated['section_name'] = trim((string) $validated['section_name']);
 
         if ($this->isFutureAttendanceDate($validated['attendance_date'])) {
             return back()->withInput()->with('error', 'Attendance cannot be marked for a future date.');
@@ -393,8 +431,17 @@ class AttendanceController extends Controller
             if ($attendance->is_locked) {
                 return redirect()->route('dailyattandence')->with('error', $this->lockedAttendanceMessage());
             }
-            if ($this->isStaffAttendanceUser() && $this->isMonthLockedForAttendance($attendance)) {
+            if ($this->isStaffAttendanceUser() && $this->isAttendanceLocked($attendance)) {
                 return back()->withInput()->with('error', $this->lockedMonthlyAttendanceMessage());
+            }
+
+            // Prevent cross-section/class overwriting by tampering with hidden attendance_id
+            $targetClassName = optional($this->resolveClass($attendance->class_id))->class_name ?: ($attendance->class_name ?: (string) $attendance->class_id);
+            if (
+                strcasecmp(trim((string) $attendance->section_name), $validated['section_name']) !== 0
+                || strcasecmp(trim((string) $targetClassName), trim((string) $validated['class_name'])) !== 0
+            ) {
+                abort(403, 'You are not allowed to overwrite attendance for another class/section.');
             }
         }
 
@@ -450,11 +497,23 @@ class AttendanceController extends Controller
         $counts = collect($validated['attendance'])->countBy();
         $leaveCount = (int) ($counts['leave'] ?? 0);
 
-        DB::transaction(function () use ($validated, $request, $attendanceId, $counts, $leaveCount, $teacherId) {
+        $blockedByDuplicate = false;
+        DB::transaction(function () use ($validated, $request, $attendanceId, $counts, $leaveCount, $teacherId, &$blockedByDuplicate) {
+            if ($this->findExistingAttendance(
+                $validated['attendance_date'],
+                $validated['class_id'],
+                $validated['section_name'],
+                $validated['academic_session'],
+                $attendanceId ? (int) $attendanceId : null,
+                $teacherId ? (int) $teacherId : null
+            )) {
+                $blockedByDuplicate = true;
+                return;
+            }
+
             $attendance = Attendance::updateOrCreate(
                 ['id' => $attendanceId],
                 [
-                    'Teacher_id' => $teacherId,
                     'teacher_id' => $teacherId,
                     'class_id' => $validated['class_id'],
                     'class_name' => $validated['class_name'] ?? null,
@@ -481,6 +540,10 @@ class AttendanceController extends Controller
                 );
             }
         });
+
+        if ($blockedByDuplicate) {
+            return back()->withInput()->with('error', 'Attendance has already been submitted for this date.');
+        }
 
         return redirect()->route('dailyattandence')->with('success', 'Attendance saved successfully.');
     }
@@ -2954,7 +3017,6 @@ class AttendanceController extends Controller
                         'section_name' => $sectionName,
                     ],
                     [
-                        'Teacher_id' => $teacherId,
                         'teacher_id' => $teacherId,
                         'class_name' => $className,
                         'academic_session' => $session,

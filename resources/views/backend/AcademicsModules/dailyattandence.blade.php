@@ -82,7 +82,7 @@
                     <div>
                         <strong class="d-block" style="font-size: 15px;">Attendance has already been submitted for this date.</strong>
                         <span class="small">
-                            Attendance for <strong>{{ optional($selectedClass)->class_name ?: $filters['class_id'] }} (Section: {{ $filters['section_name'] ?: 'All' }})</strong> on <strong>{{ \Carbon\Carbon::parse($filters['date'])->format('d-m-Y') }}</strong> was already submitted on {{ optional($existingAttendance->created_at)->format('d-m-Y h:i A') ?: '-' }}.
+                            Attendance for <strong>{{ optional($selectedClass)->class_name ?: $filters['class_id'] }} (Section: {{ $existingAttendance->section_name ?: ($filters['section_name'] ?: 'All') }})</strong> on <strong>{{ \Carbon\Carbon::parse($filters['date'])->format('d-m-Y') }}</strong> was already submitted on {{ optional($existingAttendance->created_at)->format('d-m-Y h:i A') ?: '-' }}.
                         </span>
                     </div>
                 </div>
@@ -677,7 +677,8 @@
         var sessionInput = form.querySelector('[name="academic_session"]');
         var sessionVal = sessionInput ? sessionInput.value : '';
 
-        if (!dateVal || !classId) {
+        if (!dateVal || !classId || !sectionName) {
+            clearAlreadyMarkedAlert();
             form.submit();
             return;
         }
@@ -757,6 +758,10 @@
             var secSelect = form.querySelector('[name="section_name"]');
             var classId = classSelect ? classSelect.value : '';
             var sectionName = secSelect ? secSelect.value : '';
+            if (!classId || !sectionName) {
+                clearAlreadyMarkedAlert();
+                return;
+            }
             var sessionInput = form.querySelector('[name="academic_session"]');
             var sessionVal = sessionInput ? sessionInput.value : '';
 
