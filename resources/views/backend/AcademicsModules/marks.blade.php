@@ -1311,8 +1311,43 @@
     }
         let currentClassAssignments = [];
         let isSyncingDropdowns = false;
+        let hasLoadedMarksStudents = false;
+
+        function isSelectedClassNurseryToTen() {
+            const classText = ($('#class_name option:selected').text() || '').trim().toLowerCase();
+            if (!classText || classText.indexOf('please select') !== -1 || classText.indexOf('no classes') !== -1) {
+                return false;
+            }
+            if (/\b(nursery|pre[\s-]*nursery|lkg|ukg|kg[\s-]*1|kg[\s-]*2|kg)\b/i.test(classText)) {
+                return true;
+            }
+            const digitMatch = classText.match(/\d+/);
+            if (digitMatch) {
+                const level = parseInt(digitMatch[0], 10);
+                return level >= 1 && level <= 10;
+            }
+            return ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'].indexOf(classText) !== -1;
+        }
+
+        function refreshLoadedStudentsForSelection() {
+            if (!hasLoadedMarksStudents || !isSelectedClassNurseryToTen()) {
+                return;
+            }
+            const teacherId = $('#teacher_name').val();
+            const classId = $('#class_name').val();
+            const sectionName = $('#section_name').val();
+            const subjectId = $('#subject_name').val();
+            const examId = $('#exam_name').val();
+
+            if (!teacherId || !classId || !sectionName || !subjectId || !examId) {
+                $("#studentdatatable").html('<tr><td colspan="12" class="text-center">No Data Found</td></tr>');
+                return;
+            }
+            showStudentData();
+        }
 
         document.getElementById("teacher_name").addEventListener("change", (e) => {
+            hasLoadedMarksStudents = false;
             let teacher = e.target.value;
             let teacherText = $("#teacher_name option:selected").text().trim();
             let token = document.getElementsByName("_token")[0].value;
@@ -1720,6 +1755,7 @@
             }
 
             const btn = $('#show_students_btn');
+            hasLoadedMarksStudents = true;
             btn.prop('disabled', true).text('Loading Students...');
 
             $.ajax({
@@ -1739,8 +1775,11 @@
                 success: function(data) {
                     btn.prop('disabled', false).text('Show Students');
                     if (!data || !data.students || data.students.length === 0) {
-                        $("#studentdatatable").html('<tr><td colspan="12" class="text-center text-muted fw-bold p-3">No active students found for the selected Class & Section.</td></tr>');
-                        toastr.warning("No active students found for the selected Class & Section.", "No Students");
+                        const emptyMsg = isSelectedClassNurseryToTen()
+                            ? 'No eligible students found for the selected Class, Section & Subject.'
+                            : 'No active students found for the selected Class & Section.';
+                        $("#studentdatatable").html('<tr><td colspan="12" class="text-center text-muted fw-bold p-3">' + emptyMsg + '</td></tr>');
+                        toastr.warning(emptyMsg, "No Students");
                         return;
                     }
                     let rows = '';
@@ -1795,6 +1834,7 @@
             });
         }
         $('#class_name').on('change', function() {
+            hasLoadedMarksStudents = false;
             var classId = $(this).val();
             const examDropdown = document.getElementById('exam_name');
 
@@ -1854,6 +1894,7 @@
         $('#section_name').on('change', function() {
             filterSubjectsByCurrentSection();
             checkMarksEntryStatus();
+            refreshLoadedStudentsForSelection();
         });
 
         $('#subject_name').on('change', function() {
@@ -1868,6 +1909,7 @@
                 recalculateStudentTotal($(this));
             });
             checkMarksEntryStatus();
+            refreshLoadedStudentsForSelection();
         });
 
         $('#exam_name').on('change', function() {

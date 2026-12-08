@@ -153,18 +153,20 @@ class MarksController extends Controller
         $eligibleStudentIds = collect();
         $shouldApplyCombinationFilter = false;
 
-        if ($classLevel >= 9) {
+        if ($classLevel >= 11) {
+            // Preserve existing Classes 11 and 12 marks entry logic unchanged
             $eligibleStudentIds = $this->studentIdsForSubjectCombination($className, $section_name, $subjectId);
             $hasSubjectAssignments = $eligibleStudentIds->isNotEmpty();
+            $shouldApplyCombinationFilter = $hasSubjectAssignments;
+        } elseif ($this->isNurseryToClassTen($className)) {
+            $eligibleStudentIds = !empty($subjectId)
+                ? $this->studentIdsForCombinationSubject($className, (string) $section_name, $subjectId)
+                : collect();
+            $shouldApplyCombinationFilter = true;
+        }
 
-            if ($classLevel >= 11) {
-                if (!$hasSubjectAssignments) {
-                    // return ['students' => []];
-                }
-                $shouldApplyCombinationFilter = $hasSubjectAssignments;
-            } else {
-                $shouldApplyCombinationFilter = $hasSubjectAssignments;
-            }
+        if ($shouldApplyCombinationFilter && $eligibleStudentIds->isEmpty()) {
+            return ['students' => []];
         }
 
         $studentsQuery = DB::connection('dynamic')->table('student_registration')
@@ -280,14 +282,29 @@ class MarksController extends Controller
         $classId = $stream_master->class_id;
         $studentMarksTable = $this->studentMarksTable();
 
+        $savedMarks = DB::connection('dynamic')->table($studentMarksTable)
+            ->where('marks_id', $stream_master->id)
+            ->get()
+            ->keyBy('student_id');
+
         $classLevel = $this->classLevel($className);
         $eligibleStudentIds = collect();
         $shouldApplyCombinationFilter = false;
 
-        if ($classLevel >= 9) {
+        if ($classLevel >= 11) {
+            // Preserve existing Classes 11 and 12 marks entry logic unchanged
             $eligibleStudentIds = $this->studentIdsForSubjectCombination($className, $sectionName, $stream_master->subject_id);
             $hasSubjectAssignments = $eligibleStudentIds->isNotEmpty();
             $shouldApplyCombinationFilter = $hasSubjectAssignments;
+        } elseif ($this->isNurseryToClassTen($className)) {
+            $eligibleStudentIds = !empty($stream_master->subject_id)
+                ? $this->studentIdsForCombinationSubject($className, (string) $sectionName, $stream_master->subject_id)
+                : collect();
+            $savedStudentIdsForComb = $savedMarks->keys()->map(fn ($sid) => (int) $sid)->filter()->values();
+            if ($savedStudentIdsForComb->isNotEmpty()) {
+                $eligibleStudentIds = $eligibleStudentIds->concat($savedStudentIdsForComb)->unique()->values();
+            }
+            $shouldApplyCombinationFilter = true;
         }
 
         $studentsQuery = DB::connection('dynamic')->table('student_registration')
@@ -309,15 +326,14 @@ class MarksController extends Controller
             });
 
         if ($shouldApplyCombinationFilter) {
-            $studentsQuery->whereIn('student_registration.id', $eligibleStudentIds);
+            if ($eligibleStudentIds->isEmpty()) {
+                $studentsQuery->whereRaw('1 = 0');
+            } else {
+                $studentsQuery->whereIn('student_registration.id', $eligibleStudentIds);
+            }
         }
 
         $students = $studentsQuery->orderBy('student_name')->get();
-
-        $savedMarks = DB::connection('dynamic')->table($studentMarksTable)
-            ->where('marks_id', $stream_master->id)
-            ->get()
-            ->keyBy('student_id');
 
         // Enforce student visibility rule while preserving historical data
         $asOfDate = !empty($stream_master->create_date)
@@ -1417,6 +1433,82 @@ class MarksController extends Controller
         };
     }
 
+    private function isNurseryToClassTen(?string $className): bool
+    {
+        $normalized = strtolower(trim((string) $className));
+        if ($normalized === '') {
+            return false;
+        }
+
+        if (preg_match('/\b(nursery|pre[\s-]*nursery|lkg|ukg|kg[\s-]*1|kg[\s-]*2|kg)\b/i', $normalized)) {
+            return true;
+        }
+
+        $level = $this->classLevel($className);
+        if ($level >= 1 && $level <= 10) {
+            return true;
+        }
+
+        return in_array($normalized, ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'], true);
+    }
+
+    private function classNameCandidates(string $className): array
+    {
+        $trimmed = strtolower(trim($className));
+        if ($trimmed === '') {
+            return [];
+        }
+
+        $candidates = [$trimmed];
+        if (preg_match('/^0*(\d+)$/', $trimmed, $matches)) {
+            $num = (int) $matches[1];
+            $unpadded = (string) $num;
+            $padded = str_pad($unpadded, 2, '0', STR_PAD_LEFT);
+            $candidates[] = $unpadded;
+            $candidates[] = $padded;
+            $candidates[] = 'class ' . $unpadded;
+            $candidates[] = 'class ' . $padded;
+        }
+
+        return array_values(array_unique($candidates));
+    }
+
+    private function studentIdsForCombinationSubject(string $className, string $sectionName, $subjectId)
+    {
+        if (empty($subjectId)) {
+            return collect();
+        }
+
+        $classCandidates = $this->classNameCandidates($className);
+        if (empty($classCandidates)) {
+            return collect();
+        }
+
+        $normalizedSection = strtolower(trim($sectionName));
+
+        return DB::connection('dynamic')->table('subject_assign_student as sas')
+            ->join('subject_combinations as sc', 'sc.id', '=', 'sas.assign_this_combtoall')
+            ->join('combination_subject as cs', 'cs.subject_combination_id', '=', 'sc.id')
+            ->where('sas.is_delete', 0)
+            ->where('sc.is_delete', 0)
+            ->where('cs.subject_id', (int) $subjectId)
+            ->whereIn(DB::connection('dynamic')->raw('LOWER(TRIM(sas.class_name))'), $classCandidates)
+            ->where(function ($query) use ($normalizedSection) {
+                $query->whereNull('sas.section_name')
+                    ->orWhereRaw("TRIM(sas.section_name) = ''")
+                    ->orWhereRaw("LOWER(TRIM(sas.section_name)) = 'all'");
+                if ($normalizedSection !== '') {
+                    $query->orWhereRaw('LOWER(TRIM(sas.section_name)) = ?', [$normalizedSection]);
+                }
+            })
+            ->whereNotNull('sas.students_details')
+            ->pluck('sas.students_details')
+            ->map(fn ($id) => (int) trim((string) $id))
+            ->filter()
+            ->unique()
+            ->values();
+    }
+
     private function studentIdsForSubjectCombination(string $className, string $sectionName, $subjectId)
     {
         return DB::connection('dynamic')->table('subject_assign_student as sas')
@@ -1443,11 +1535,13 @@ class MarksController extends Controller
             return collect();
         }
 
+        $hasExamColumn = Schema::connection('dynamic')->hasColumn('academic_student_roll_no', 'exam_id');
+
         return DB::connection('dynamic')->table('academic_student_roll_no')
             ->where('class_id', $className)
             ->where('section_id', $sectionName)
             ->where('session_id', $this->activeSessionName())
-            ->when($examId, fn ($query) => $query->where('exam_id', $examId))
+            ->when($examId && $hasExamColumn, fn ($query) => $query->where('exam_id', $examId))
             ->pluck('roll_no', 'student_id');
     }
 
