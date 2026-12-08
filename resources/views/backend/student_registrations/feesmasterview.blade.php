@@ -287,14 +287,44 @@
                                                     
                                                 
                                                                                     <div class="col-md-4">
-                                                                                        <input type="checkbox" id="busFacility" name="is_bus_facility" value="1" <?php if (!empty($notificationData1['required_school_transport'])) {
-                                                                                                                                                            echo "checked";
-                                                                                                                                                        } ?>>
-                                                                                        <span>
-                                                                                            <label class="form__choice-wrapper">
-                                                                                                <label class="form-label text-primary" for="busFacility">Bus Facility</label>
-                                                                                            </label>
-                                                                                        </span>
+                                                                                        <div class="d-flex align-items-center flex-wrap">
+                                                                                            <input type="checkbox" id="busFacility" name="is_bus_facility" value="1" <?php if (!empty($notificationData1['required_school_transport'])) {
+                                                                                                                                                                echo "checked";
+                                                                                                                                                            } ?>>
+                                                                                            <span class="ml-1">
+                                                                                                <label class="form__choice-wrapper mb-0">
+                                                                                                    <label class="form-label text-primary mb-0" for="busFacility">Bus Facility</label>
+                                                                                                </label>
+                                                                                            </span>
+                                                                                            @if(!empty($notificationData1['required_school_transport']))
+                                                                                                <button type="button" id="quickDirectRemoveBusBtn" class="btn btn-outline-danger btn-sm ml-2" style="padding: 2px 8px; font-size: 12px;" title="Remove accidental bus assignment without entering stop date or driver">
+                                                                                                    Direct Remove Bus
+                                                                                                </button>
+                                                                                            @endif
+                                                                                        </div>
+                                                                                        <div id="busRemovalOptionsContainer" class="mt-2 p-2 border rounded" style="display: none; background-color: #fff8f6; border-color: #f5c6cb !important;">
+                                                                                            <div class="font-weight-bold small mb-1" style="color: #721c24;">How should transport be removed?</div>
+                                                                                            <div class="form-check mb-1">
+                                                                                                <input class="form-check-input bus-removal-mode-radio" type="radio" name="bus_removal_mode" id="busRemovalModeStop" value="stop" checked>
+                                                                                                <label class="form-check-label small" for="busRemovalModeStop">
+                                                                                                    <strong>Stop Transport Facility</strong> (Student used bus; record stop date &amp; preserve history)
+                                                                                                </label>
+                                                                                            </div>
+                                                                                            <div class="form-check">
+                                                                                                <input class="form-check-input bus-removal-mode-radio" type="radio" name="bus_removal_mode" id="busRemovalModeDirect" value="direct_remove">
+                                                                                                <label class="form-check-label small" for="busRemovalModeDirect">
+                                                                                                    <strong>Directly Remove Bus Assignment</strong> (Added by mistake; no stop date or driver needed)
+                                                                                                </label>
+                                                                                            </div>
+                                                                                            <div id="directRemoveBusHint" class="small mt-2" style="display: none; color: #856404;">
+                                                                                                Incorrect bus assignment and bus fee will be cleared without recording a stop date or driver.
+                                                                                                <div class="mt-1">
+                                                                                                    <button type="button" id="confirmDirectRemoveBusBtn" class="btn btn-danger btn-sm">
+                                                                                                        Remove Bus Assignment Now
+                                                                                                    </button>
+                                                                                                </div>
+                                                                                            </div>
+                                                                                        </div>
                                                                                         {{-- Pickup location assignment is temporarily disabled; retain this block for future use.
                                                                                         <span>
                                                                                             <button id="openModalButton" onclick="form_p('{{ $stor_dat['id'] }}', '{{ $stor_dat['student_check_value'] }}','{{ $stor_dat['stu_driver'] }}');" class="btn btn-raised ripple btn-raised-primary m-1" <?php echo $stor_dat['pickup_bool_s']; ?>>select pickup</button>
@@ -313,18 +343,18 @@
                                                                                             </select>
                                                                                         </div>
                                                                                         </span> 
-                                                                                        <div class="row mt-2">
-                                                                                            <div class="col-md-6">
+                                                                                        <div class="row mt-2" id="busDatesContainer">
+                                                                                            <div class="col-md-6" id="busStartDateGroup">
                                                                                                 <label class="form-label" for="busFacilityStartDate">Bus Facility Start Date</label>
                                                                                                 <input type="date" id="busFacilityStartDate" name="bus_facility_start_date" class="form-control" value="{{ !empty($notificationData1['bus_facility_start_date']) ? \Carbon\Carbon::createFromFormat('d-m-Y', $notificationData1['bus_facility_start_date'])->format('Y-m-d') : '' }}" <?php echo empty($notificationData1['required_school_transport']) ? 'disabled' : ''; ?>>
                                                                                             </div>
-                                                                                            <div class="col-md-6">
+                                                                                            <div class="col-md-6" id="busEndDateGroup">
                                                                                                 <label class="form-label" for="busFacilityEndDate" id="busFacilityEndDateLabel">Bus Facility Stop Date <span class="text-danger" id="busFacilityEndDateRequired" style="display: none;">* (Required when stopping)</span></label>
                                                                                                 <input type="date" id="busFacilityEndDate" name="bus_facility_end_date" class="form-control" value="{{ !empty($notificationData1['bus_facility_end_date']) ? \Carbon\Carbon::createFromFormat('d-m-Y', $notificationData1['bus_facility_end_date'])->format('Y-m-d') : '' }}">
                                                                                             </div>
                                                                                         </div>
                                                                                         <span>
-                                                                                            <div id="dropdownContainer">
+                                                                                            <div id="dropdownContainer" class="mt-2">
                                                                                                 <select id="busDropdown" name="bus_driver_name" class="form-control">
                                                                                                     @if(!empty($notificationData1['driver_name']))
                                                                                                     <option value=""> -- Please select -- </option>
@@ -542,34 +572,143 @@
         var busFeesSelect = document.getElementById('busFeesSelect');
         var startDateInput = document.getElementById('busFacilityStartDate');
         var endDateInput = document.getElementById('busFacilityEndDate');
-
+        var busEndDateGroup = document.getElementById('busEndDateGroup');
+        var busDropdown = document.getElementById('busDropdown');
+        var dropdownContainer = document.getElementById('dropdownContainer');
+        var removalOptionsContainer = document.getElementById('busRemovalOptionsContainer');
+        var directRemoveHint = document.getElementById('directRemoveBusHint');
+        var modeStopRadio = document.getElementById('busRemovalModeStop');
+        var modeDirectRadio = document.getElementById('busRemovalModeDirect');
+        var quickDirectRemoveBtn = document.getElementById('quickDirectRemoveBusBtn');
+        var confirmDirectRemoveBtn = document.getElementById('confirmDirectRemoveBusBtn');
         var endDateRequired = document.getElementById('busFacilityEndDateRequired');
+        var wasBusInitiallyChecked = busFacilityCheckbox.checked;
+        var hasBusCheckboxToggled = false;
+
+        function getSelectedBusRemovalMode() {
+            return (modeDirectRadio && modeDirectRadio.checked) ? 'direct_remove' : 'stop';
+        }
 
         function updateBusFacilityControls() {
-            feesAmountContainer.style.display = busFacilityCheckbox.checked ? 'block' : 'none';
-            busFeesSelect.disabled = !busFacilityCheckbox.checked;
-            startDateInput.disabled = !busFacilityCheckbox.checked;
-            endDateInput.disabled = busFacilityCheckbox.checked;
-            if (busFacilityCheckbox.checked) {
+            var isChecked = busFacilityCheckbox.checked;
+            var removalMode = getSelectedBusRemovalMode();
+
+            feesAmountContainer.style.display = isChecked ? 'block' : 'none';
+            busFeesSelect.disabled = !isChecked;
+            startDateInput.disabled = !isChecked;
+
+            if (quickDirectRemoveBtn) {
+                quickDirectRemoveBtn.style.display = isChecked ? 'inline-block' : 'none';
+            }
+
+            if (isChecked) {
+                if (removalOptionsContainer) removalOptionsContainer.style.display = 'none';
+                if (directRemoveHint) directRemoveHint.style.display = 'none';
+                if (busEndDateGroup) busEndDateGroup.style.display = '';
+                if (dropdownContainer) dropdownContainer.style.display = '';
+                if (busDropdown) busDropdown.disabled = false;
+                endDateInput.disabled = true;
+                endDateInput.required = false;
+                if (endDateRequired) endDateRequired.style.display = 'none';
+                return;
+            }
+
+            busFeesSelect.value = "";
+            var showRemovalOptions = wasBusInitiallyChecked || hasBusCheckboxToggled;
+            if (removalOptionsContainer) {
+                removalOptionsContainer.style.display = showRemovalOptions ? 'block' : 'none';
+            }
+
+            if (removalMode === 'direct_remove') {
+                if (directRemoveHint) directRemoveHint.style.display = 'block';
+                if (busEndDateGroup) busEndDateGroup.style.display = 'none';
+                if (dropdownContainer) dropdownContainer.style.display = 'none';
+                if (busDropdown) {
+                    busDropdown.value = '';
+                    busDropdown.disabled = true;
+                }
+                endDateInput.value = '';
+                endDateInput.disabled = true;
                 endDateInput.required = false;
                 if (endDateRequired) endDateRequired.style.display = 'none';
             } else {
-                busFeesSelect.value = "";
-                endDateInput.required = true;
-                if (endDateRequired) endDateRequired.style.display = 'inline';
+                if (directRemoveHint) directRemoveHint.style.display = 'none';
+                if (busEndDateGroup) busEndDateGroup.style.display = '';
+                if (dropdownContainer) dropdownContainer.style.display = '';
+                if (busDropdown) busDropdown.disabled = false;
+                var stopRequired = wasBusInitiallyChecked || hasBusCheckboxToggled;
+                endDateInput.disabled = false;
+                endDateInput.required = stopRequired;
+                if (endDateRequired) endDateRequired.style.display = stopRequired ? 'inline' : 'none';
             }
         }
 
+        window.updateBusFacilityControls = updateBusFacilityControls;
         updateBusFacilityControls();
-        busFacilityCheckbox.addEventListener('change', updateBusFacilityControls);
+
+        busFacilityCheckbox.addEventListener('change', function() {
+            hasBusCheckboxToggled = true;
+            if (!busFacilityCheckbox.checked && modeStopRadio && !modeDirectRadio.checked) {
+                modeStopRadio.checked = true;
+            }
+            updateBusFacilityControls();
+        });
+
+        [modeStopRadio, modeDirectRadio].forEach(function(radio) {
+            if (radio) {
+                radio.addEventListener('change', function() {
+                    updateBusFacilityControls();
+                    if (typeof refreshBusRow === 'function' && !busFacilityCheckbox.checked) {
+                        refreshBusRow();
+                    }
+                });
+            }
+        });
+
+        function triggerDirectBusRemoval() {
+            if (!confirm('Directly remove this bus assignment? No stop date or driver selection is needed, and no transport discontinuation record will be saved.')) {
+                return;
+            }
+            busFacilityCheckbox.checked = false;
+            hasBusCheckboxToggled = true;
+            if (typeof busFacilityChanged !== 'undefined') {
+                busFacilityChanged = true;
+            }
+            if (modeDirectRadio) {
+                modeDirectRadio.checked = true;
+            }
+            updateBusFacilityControls();
+            if (typeof refreshBusRow === 'function') {
+                refreshBusRow();
+            }
+            var form = document.getElementById('progress-form');
+            if (form) {
+                if (typeof jQuery !== 'undefined') {
+                    jQuery(form).submit();
+                } else {
+                    form.submit();
+                }
+            }
+        }
+
+        if (quickDirectRemoveBtn) {
+            quickDirectRemoveBtn.addEventListener('click', triggerDirectBusRemoval);
+        }
+        if (confirmDirectRemoveBtn) {
+            confirmDirectRemoveBtn.addEventListener('click', triggerDirectBusRemoval);
+        }
 
         var form = document.getElementById('progress-form');
         if (form) {
             form.addEventListener('submit', function(e) {
-                if (!busFacilityCheckbox.checked && (!endDateInput.value || endDateInput.value.trim() === '')) {
+                var isStoppingWithStopMode = !busFacilityCheckbox.checked
+                    && getSelectedBusRemovalMode() === 'stop'
+                    && (wasBusInitiallyChecked || hasBusCheckboxToggled);
+
+                if (isStoppingWithStopMode && (!endDateInput.value || endDateInput.value.trim() === '')) {
                     e.preventDefault();
                     endDateInput.focus();
-                    alert('Bus Facility Stop Date is required when bus facility is unchecked.');
+                    alert('Bus Facility Stop Date is required when stopping transport facility.');
                     return false;
                 }
             });
@@ -604,6 +743,19 @@
                                                                     });
                                                                 }
 
+                                                                function busFeesDateValueForRow() {
+                                                                    var startDateVal = $('#busFacilityStartDate').val() || '';
+                                                                    if (!startDateVal) {
+                                                                        return '';
+                                                                    }
+                                                                    var firstExistingDate = (newrowdata.fees_date && newrowdata.fees_date[0]) ? String(newrowdata.fees_date[0]) : '';
+                                                                    // Match existing stored date orientation (YYYY-MM-DD vs DD-MM-YYYY) so generateTable displays uniformly
+                                                                    if (/^\d{4}-\d{2}-\d{2}$/.test(firstExistingDate)) {
+                                                                        return startDateVal;
+                                                                    }
+                                                                    return startDateVal.split('-').reverse().join('-');
+                                                                }
+
                                                                 function syncBusRow() {
                                                                     var busEnabled = $('#busFacility').is(':checked');
                                                                     var amount = $('#busFeesSelect').val();
@@ -614,17 +766,32 @@
                                                                         return;
                                                                     }
 
+                                                                    newrowdata.fees_date = Array.isArray(newrowdata.fees_date) ? newrowdata.fees_date : [];
+                                                                    newrowdata.account_name = Array.isArray(newrowdata.account_name) ? newrowdata.account_name : [];
+                                                                    newrowdata.fees = Array.isArray(newrowdata.fees) ? newrowdata.fees : [];
+                                                                    newrowdata.due_date = Array.isArray(newrowdata.due_date) ? newrowdata.due_date : [];
+                                                                    newrowdata.term = Array.isArray(newrowdata.term) ? newrowdata.term : [];
+                                                                    newrowdata.orig_fees = Array.isArray(newrowdata.orig_fees) ? newrowdata.orig_fees : [];
+
+                                                                    var syncedFeesDate = busFeesDateValueForRow();
+
                                                                     if (index === -1) {
                                                                         index = newrowdata.account_name.length;
-                                                                        newrowdata.fees_date.push($('#busFacilityStartDate').val() ? $('#busFacilityStartDate').val().split('-').reverse().join('-') : '');
+                                                                        newrowdata.fees_date.push(syncedFeesDate);
                                                                         newrowdata.account_name.push('BUS FEES');
                                                                         newrowdata.fees.push(amount);
                                                                         newrowdata.due_date.push(newrowdata.due_date[0] || '');
                                                                         newrowdata.term.push(newrowdata.term[0] || '');
                                                                     } else {
+                                                                        newrowdata.fees_date[index] = syncedFeesDate;
                                                                         newrowdata.fees[index] = amount;
+                                                                        if (newrowdata.due_date[index] === undefined || newrowdata.due_date[index] === null) {
+                                                                            newrowdata.due_date[index] = newrowdata.due_date[0] || '';
+                                                                        }
+                                                                        if (newrowdata.term[index] === undefined || newrowdata.term[index] === null) {
+                                                                            newrowdata.term[index] = newrowdata.term[0] || '';
+                                                                        }
                                                                     }
-                                                                    newrowdata.orig_fees = newrowdata.orig_fees || [];
                                                                     newrowdata.orig_fees[index] = amount;
                                                                 }
 
@@ -666,17 +833,23 @@
                                                                     // var jsonDataNew = JSON.parse(stujsonData);
                                                                     // Get the length of fees_date
                                                                     var totalDiscountedFees = 0;
-                                                                    for (var i = 0; i < jsonDataNew.fees_date.length; i++) {
-                                                                        let formated_fees_date = jsonDataNew.fees_date[i].split("-").reverse().join("-");
-                                                                        let formated_due_date = jsonDataNew.due_date[i].split("-").reverse().join("-");
+                                                                    var feesDatesArr = Array.isArray(jsonDataNew.fees_date) ? jsonDataNew.fees_date : [];
+                                                                    var accountNamesArr = Array.isArray(jsonDataNew.account_name) ? jsonDataNew.account_name : [];
+                                                                    var feesArr = Array.isArray(jsonDataNew.fees) ? jsonDataNew.fees : [];
+                                                                    var dueDatesArr = Array.isArray(jsonDataNew.due_date) ? jsonDataNew.due_date : [];
+                                                                    var termsArr = Array.isArray(jsonDataNew.term) ? jsonDataNew.term : [];
+                                                                    var rowCount = Math.max(feesDatesArr.length, accountNamesArr.length);
+                                                                    for (var i = 0; i < rowCount; i++) {
+                                                                        var rawFeesDate = (feesDatesArr[i] !== undefined && feesDatesArr[i] !== null) ? String(feesDatesArr[i]) : '';
+                                                                        var rawDueDate = (dueDatesArr[i] !== undefined && dueDatesArr[i] !== null) ? String(dueDatesArr[i]) : '';
+                                                                        let formated_fees_date = rawFeesDate ? rawFeesDate.split("-").reverse().join("-") : '';
+                                                                        let formated_due_date = rawDueDate ? rawDueDate.split("-").reverse().join("-") : '';
                                                                         var obj = {
-                                                                            // fees_date: jsonDataNew.fees_date[i],
                                                                             fees_date: formated_fees_date,
-                                                                            account_name: jsonDataNew.account_name[i],
-                                                                            fees: jsonDataNew.fees[i],
-                                                                            // due_date: jsonDataNew.due_date[i],
+                                                                            account_name: (accountNamesArr[i] !== undefined && accountNamesArr[i] !== null) ? accountNamesArr[i] : '',
+                                                                            fees: (feesArr[i] !== undefined && feesArr[i] !== null) ? feesArr[i] : '',
                                                                             due_date: formated_due_date,
-                                                                            term: jsonDataNew.term[i],
+                                                                            term: (termsArr[i] !== undefined && termsArr[i] !== null) ? termsArr[i] : '',
                                                                         };
                                                                         if (jsonDataNew.orig_fees !== undefined && jsonDataNew.orig_fees !== null) {
                                                                             obj.orig_fees = jsonDataNew.orig_fees[i];
@@ -823,11 +996,12 @@
                                                                         selectTerm.className = 'form-control';
                                                                         selectTerm.name = 'term[]';
 
-                                                                        for (var j = 0; j < jsonDataNew.term.length; j++) {
+                                                                        for (var j = 0; j < termsArr.length; j++) {
+                                                                            var termOptionVal = (termsArr[j] !== undefined && termsArr[j] !== null) ? termsArr[j] : '';
                                                                             var option = document.createElement('option');
-                                                                            option.value = jsonDataNew.term[j];
-                                                                            option.textContent = jsonDataNew.term[j];
-                                                                            if (jsonDataNew.term[j] === obj.term) { 
+                                                                            option.value = termOptionVal;
+                                                                            option.textContent = termOptionVal;
+                                                                            if (termOptionVal === obj.term) { 
                                                                                 option.selected = true;
                                                                             }
                                                                             selectTerm.appendChild(option);
@@ -1202,12 +1376,15 @@
                                                                     var totalDiscountedFeesInput = document.getElementById('totalDiscountedFees');
                                                                     totalDiscountedFeesInput.value = totalDiscountedFees.toFixed(2);
                                                                     
+                                                                    var existingDiscountSpan = document.getElementById('discountInfo');
+                                                                    if (existingDiscountSpan) {
+                                                                        existingDiscountSpan.remove();
+                                                                    }
                                                                     var discountAmount = totalFees - totalDiscountedFees;
 
                                                                     if (discountAmount > 0) {
                                                                         var discountPercent = (discountAmount / totalFees) * 100;
 
-                                                                    // Create new span
                                                                         var discountSpan = document.createElement('span');
                                                                         discountSpan.id = 'discountInfo';
                                                                         discountSpan.style.marginLeft = '10px';
@@ -1215,7 +1392,6 @@
 
                                                                         discountSpan.textContent = `Discount: ₹${discountAmount.toFixed(2)}`;
 
-                                                                        // Append to parent of totalDiscountedFeesInput
                                                                         totalDiscountedFeesInput.parentElement.appendChild(discountSpan);
                                                                     }
 
@@ -1242,12 +1418,13 @@
 
                                                                     $('#progress-form').on('submit', function(event) {
                                                                         var busEnabled = $('#busFacility').is(':checked');
+                                                                        var removalMode = $('input[name="bus_removal_mode"]:checked').val() || 'stop';
                                                                         if (busEnabled && (!$('#busFacilityStartDate').val() || !$('#busFeesSelect').val())) {
                                                                             event.preventDefault();
                                                                             alert('Please select the bus start date and amount.');
                                                                             return false;
                                                                         }
-                                                                        if (!busEnabled && busFacilityChanged && !$('#busFacilityEndDate').val()) {
+                                                                        if (!busEnabled && busFacilityChanged && removalMode === 'stop' && !$('#busFacilityEndDate').val()) {
                                                                             event.preventDefault();
                                                                             alert('Please select the bus facility stop date.');
                                                                             $('#busFacilityEndDate').focus();
@@ -1285,7 +1462,8 @@
                                                                     });
 
                                                                     $('#busFacilityEndDate').on('change', function() {
-                                                                        if (!$('#busFacility').is(':checked') && !this.value) {
+                                                                        var removalMode = $('input[name="bus_removal_mode"]:checked').val() || 'stop';
+                                                                        if (!$('#busFacility').is(':checked') && removalMode === 'stop' && !this.value) {
                                                                             alert('Please select the bus facility stop date.');
                                                                         }
                                                                     });

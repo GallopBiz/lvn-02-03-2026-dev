@@ -572,6 +572,7 @@ if ($sno >= 0 && $sno <= count($newdata->fees_date)) {
         $student_id = $request->value;
         $drivername = $request->driverName;
         $busfeesamount =  $request->busfees;
+        $removalMode = $request->input('bus_removal_mode', 'stop');
         $busFacilityStartDate = $request->filled('busFacilityStartDate')
             ? Carbon::parse($request->input('busFacilityStartDate'))->format('d-m-Y')
             : null;
@@ -627,10 +628,17 @@ if ($sno >= 0 && $sno <= count($newdata->fees_date)) {
         ]);
         // echo"if";
             // print_r($dataArray);exit;
-        // Add or update the "required_school_transport" key with the value ""
-        $dataArray['required_school_transport'] = "";
-        $dataArray['driver_name'] = "Select Staff"; // Replace with the actual driver name
-        $dataArray['bus_facility_end_date'] = $busFacilityEndDate ?: (!empty($dataArray['bus_facility_end_date']) ? $dataArray['bus_facility_end_date'] : date('d-m-Y'));
+        if ($busValue == 0 && $removalMode === 'direct_remove') {
+            $dataArray['required_school_transport'] = "";
+            $dataArray['driver_name'] = "";
+            $dataArray['bus_facility_start_date'] = "";
+            $dataArray['bus_facility_end_date'] = "";
+        } else {
+            // Add or update the "required_school_transport" key with the value ""
+            $dataArray['required_school_transport'] = "";
+            $dataArray['driver_name'] = "Select Staff"; // Replace with the actual driver name
+            $dataArray['bus_facility_end_date'] = $busFacilityEndDate ?: (!empty($dataArray['bus_facility_end_date']) ? $dataArray['bus_facility_end_date'] : date('d-m-Y'));
+        }
         // Encode the array back to JSON
         $updatedJsonData = json_encode($dataArray);
         // print_r($updatedJsonData);exit;
@@ -736,12 +744,52 @@ if ($sno >= 0 && $sno <= count($newdata->fees_date)) {
         // print_r($st_id);exit;
         $totalfees= $request->totalFees;
         $discountTotalfees = $request->totalDiscountedFees;
-        $feesd = $request->fees_date;
-        $Accn = $request->account_name;
-        $feesst = $request->discounted_fees;
-        $orignalFees = $request->fees;
-        $dued = $request->due_date;
-        $termsst = $request->term;
+        $feesd = array_map(fn ($v) => $v === null ? '' : (string) $v, is_array($request->fees_date) ? $request->fees_date : []);
+        $Accn = array_map(fn ($v) => $v === null ? '' : (string) $v, is_array($request->account_name) ? $request->account_name : []);
+        $feesst = array_map(fn ($v) => $v === null ? '' : (string) $v, is_array($request->discounted_fees) ? $request->discounted_fees : []);
+        $orignalFees = array_map(fn ($v) => $v === null ? '' : (string) $v, is_array($request->fees) ? $request->fees : []);
+        $dued = array_map(fn ($v) => $v === null ? '' : (string) $v, is_array($request->due_date) ? $request->due_date : []);
+        $termsst = array_map(fn ($v) => $v === null ? '' : (string) $v, is_array($request->term) ? $request->term : []);
+
+        $isBusEnabled = $request->boolean('is_bus_facility');
+        $busRemovalMode = $request->input('bus_removal_mode', 'stop');
+        if ($isBusEnabled && $request->filled('bus_facility_start_date') && !empty($Accn)) {
+            $firstFeeDate = $feesd[0] ?? '';
+            $startFormat = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $firstFeeDate) ? 'Y-m-d' : 'd-m-Y';
+            $busStartFormatted = Carbon::parse($request->input('bus_facility_start_date'))->format($startFormat);
+            foreach ($Accn as $idx => $accName) {
+                if ($accName === 'BUS FEES' && (!isset($feesd[$idx]) || trim((string) $feesd[$idx]) === '')) {
+                    $feesd[$idx] = $busStartFormatted;
+                }
+            }
+        }
+        if (!$isBusEnabled && $busRemovalMode === 'stop') {
+            $existingRegistration = DB::connection('dynamic')->table('student_registration')
+                ->where('id', $st_id)
+                ->first(['json_str']);
+            $existingStudentData = $existingRegistration ? (json_decode($existingRegistration->json_str, true) ?: []) : [];
+            $wasBusEnabled = !empty($existingStudentData['required_school_transport'])
+                && !in_array($existingStudentData['required_school_transport'], ['0', 0, false, 'off', 'false', ''], true);
+
+            if ($wasBusEnabled && !$request->filled('bus_facility_end_date')) {
+                return redirect()->back()->withInput()->with('error', 'Bus Facility Stop Date is required when stopping transport facility.');
+            }
+        }
+
+        if (!$isBusEnabled && $busRemovalMode === 'direct_remove' && is_array($Accn)) {
+            $busIdx = array_search('BUS FEES', $Accn, true);
+            if ($busIdx !== false) {
+                unset($feesd[$busIdx], $Accn[$busIdx], $feesst[$busIdx], $orignalFees[$busIdx], $dued[$busIdx], $termsst[$busIdx]);
+                $feesd = array_values($feesd ?? []);
+                $Accn = array_values($Accn ?? []);
+                $feesst = array_values($feesst ?? []);
+                $orignalFees = array_values($orignalFees ?? []);
+                $dued = array_values($dued ?? []);
+                $termsst = array_values($termsst ?? []);
+                $totalfees = number_format(array_sum(array_map('floatval', $orignalFees)), 2, '.', '');
+                $discountTotalfees = number_format(array_sum(array_map('floatval', $feesst)), 2, '.', '');
+            }
+        }
         $data = [
                    'fees_date'=>$feesd,
                    'account_name'=>$Accn,
@@ -910,20 +958,40 @@ if ($sno >= 0 && $sno <= count($newdata->fees_date)) {
         }
 
         $studentData = json_decode($registration->json_str, true) ?: [];
+        $wasEnabled = !empty($studentData['required_school_transport'])
+            && !in_array($studentData['required_school_transport'], ['0', 0, false, 'off', 'false', ''], true);
         $isEnabled = $request->boolean('is_bus_facility');
-        $studentData['required_school_transport'] = $isEnabled ? '1' : '0';
-        $studentData['driver_name'] = $request->input('bus_driver_name', '');
+        $removalMode = $request->input('bus_removal_mode', 'stop');
 
         if ($isEnabled) {
+            $studentData['required_school_transport'] = '1';
+            $studentData['driver_name'] = $request->input('bus_driver_name', '');
             if ($request->filled('bus_facility_start_date')) {
                 $studentData['bus_facility_start_date'] = Carbon::parse($request->input('bus_facility_start_date'))->format('d-m-Y');
             }
             $studentData['bus_facility_end_date'] = '';
+        } elseif ($removalMode === 'direct_remove') {
+            // Direct removal clears mistaken bus assignment without creating a discontinuation record
+            $studentData['required_school_transport'] = '';
+            $studentData['driver_name'] = '';
+            $studentData['bus_facility_start_date'] = '';
+            $studentData['bus_facility_end_date'] = '';
         } else {
-            $endDate = $request->filled('bus_facility_end_date')
-                ? Carbon::parse($request->input('bus_facility_end_date'))->format('d-m-Y')
-                : (!empty($studentData['bus_facility_end_date']) ? $studentData['bus_facility_end_date'] : Carbon::now()->format('d-m-Y'));
-            $studentData['bus_facility_end_date'] = $endDate;
+            // Genuine discontinuation: preserve transport history and record stop date
+            $studentData['required_school_transport'] = '0';
+            if ($request->has('bus_driver_name') && $request->filled('bus_driver_name')) {
+                $studentData['driver_name'] = $request->input('bus_driver_name');
+            } elseif (!$wasEnabled && $request->has('bus_driver_name')) {
+                $studentData['driver_name'] = $request->input('bus_driver_name', $studentData['driver_name'] ?? '');
+            }
+
+            if ($request->filled('bus_facility_end_date')) {
+                $studentData['bus_facility_end_date'] = Carbon::parse($request->input('bus_facility_end_date'))->format('d-m-Y');
+            } elseif ($wasEnabled) {
+                $studentData['bus_facility_end_date'] = !empty($studentData['bus_facility_end_date'])
+                    ? $studentData['bus_facility_end_date']
+                    : Carbon::now()->format('d-m-Y');
+            }
         }
 
         DB::connection('dynamic')->table('student_registration')
