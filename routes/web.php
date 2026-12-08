@@ -507,6 +507,8 @@ Route::post('change_password', [Changepassword::class, 'create']);
     Route::post('store-AssignSubject', [AssignSubjectController::class, 'store']);
     Route::post('find-student_combination', [AssignSubjectController::class, 'student_combination_data']);
     Route::post('bulk-delete-AssignSubject', [AssignSubjectController::class, 'bulkDelete']);
+    Route::post('bulk-edit-AssignSubject/preview', [AssignSubjectController::class, 'bulkEditPreview'])->name('AssignSubject.bulkEditPreview');
+    Route::post('bulk-edit-AssignSubject', [AssignSubjectController::class, 'bulkEdit'])->name('AssignSubject.bulkEdit');
     Route::get('delete-AssignSubject/{id}', [AssignSubjectController::class, 'AssignSubject_delete']);
 
     Route::match(['get', 'post'], 'AssignSubject', [AssignSubjectController::class, 'index'])->name('AssignSubject');

@@ -7,23 +7,31 @@ use App\Models\CommanModel;
 use App\Models\SubjectAssignStudent;
 use App\Models\SubjectCombination;
 use App\Models\Student_registration;
+use App\Models\Subject;
 use App\Models\Classes;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Validation\Rule;
 use DB;
 class AssignSubjectController extends Controller
 {
     public function index() {
         $stream = SubjectAssignStudent::where('is_delete', 0)->get();
-        $subjectsassign = SubjectAssignStudent::with('Student','combination')->where('is_delete', 0)->get();
-        $classlist = DB::table('class_name')->select('class_name')->get();
-        $datas = DB::table('classes')->select('class_name')->distinct()->get();
-        $comlist = SubjectCombination::select('id','combination_name')->where('is_delete', 0)->distinct()->get(); // Change the select column here
+        $subjectsassign = SubjectAssignStudent::with(['Student', 'combination.subjects' => function ($q) {
+            $q->orderBy('combination_subject.subject_order');
+        }])->where('is_delete', 0)->get();
+        $classlist = DB::connection('dynamic')->table('class_name')->select('class_name')->get();
+        $datas = DB::connection('dynamic')->table('classes')->select('class_name')->distinct()->get();
+        $comlist = SubjectCombination::with(['subjects' => function ($q) {
+            $q->orderBy('combination_subject.subject_order');
+        }])->select('id', 'combination_name', 'streams')->where('is_delete', 0)->orderBy('combination_name')->get();
+        $subjects = Subject::where('is_delete', 0)->orderBy('subject_name')->get(['id', 'subject_name', 'subject_type']);
         $classes = Classes::where('is_delete', 0)->get();
         $classNames = $classes->where('is_delete', 0)->unique('class_name')->values();
         // Initialize $c_stream with a default value, or fetch it from your data
         $c_stream = ''; // You can set it to the default value or fetch it from your data
         //dd($subjectsassign);
 
-        return view('backend.AcademicsModules.assignsubject', compact('classes', 'classNames','classlist', 'stream', 'datas', 'subjectsassign', 'comlist', 'c_stream'));
+        return view('backend.AcademicsModules.assignsubject', compact('classes', 'classNames','classlist', 'stream', 'datas', 'subjectsassign', 'comlist', 'subjects', 'c_stream'));
     }
 
     public function combinationWiseStudents()
@@ -82,12 +90,17 @@ class AssignSubjectController extends Controller
     public function view($id){
         $stream_master = SubjectAssignStudent::with('Student','combination')->whereId($id)->first();
         $stream = SubjectAssignStudent::orderBy('id','desc')->paginate(5);
-        $datas = DB::table('classes')->select('class_name')->distinct()->get();
-        $classlist = DB::table('class_name')->select('class_name')->distinct()->get();
-        $subjectsassign = SubjectAssignStudent::all();
-        $comlist = SubjectCombination::select('id','combination_name')->where('is_delete', 0)->distinct()->get();
+        $datas = DB::connection('dynamic')->table('classes')->select('class_name')->distinct()->get();
+        $classlist = DB::connection('dynamic')->table('class_name')->select('class_name')->distinct()->get();
+        $subjectsassign = SubjectAssignStudent::with(['Student', 'combination.subjects' => function ($q) {
+            $q->orderBy('combination_subject.subject_order');
+        }])->where('is_delete', 0)->get();
+        $comlist = SubjectCombination::with(['subjects' => function ($q) {
+            $q->orderBy('combination_subject.subject_order');
+        }])->select('id', 'combination_name', 'streams')->where('is_delete', 0)->orderBy('combination_name')->get();
+        $subjects = Subject::where('is_delete', 0)->orderBy('subject_name')->get(['id', 'subject_name', 'subject_type']);
         $classes = Classes::where('is_delete', 0)->get();
-        return view('backend.AcademicsModules.assignsubject', compact('classes','stream_master','stream','classlist','subjectsassign', 'comlist'));
+        return view('backend.AcademicsModules.assignsubject', compact('classes','stream_master','stream','classlist','subjectsassign', 'comlist', 'subjects'));
 
         // return view('backend.AcademicsModules.teachersubject',compact('classlist','sessions','teachersession', 'studentsession', 'pre_studentsessions'));
 
@@ -269,6 +282,463 @@ class AssignSubjectController extends Controller
             'deleted_count' => $deletedCount,
             'message' => $deletedCount . ' assignment(s) deleted successfully.',
         ]);
+    }
+
+    public function bulkEditPreview(Request $request)
+    {
+        $validated = $this->validateBulkEditRequest($request);
+        $plan = $this->buildBulkEditPlan($validated);
+
+        return response()->json([
+            'status' => $plan['has_errors'] ? 'error' : 'success',
+            'has_errors' => $plan['has_errors'],
+            'updatable_count' => $plan['updatable_count'],
+            'unchanged_count' => $plan['unchanged_count'],
+            'new_combinations_count' => count($plan['new_combinations']),
+            'rows' => $plan['rows'],
+            'message' => $plan['has_errors']
+                ? 'One or more selected students would have an invalid subject combination. Please review the preview.'
+                : 'Preview ready.',
+        ], $plan['has_errors'] ? 422 : 200);
+    }
+
+    public function bulkEdit(Request $request)
+    {
+        $validated = $this->validateBulkEditRequest($request);
+
+        $result = DB::connection('dynamic')->transaction(function () use ($validated) {
+            $plan = $this->buildBulkEditPlan($validated);
+
+            if ($plan['has_errors']) {
+                return [
+                    'error' => 'One or more selected students would end up with an empty subject combination.',
+                    'status' => 422,
+                    'plan' => $plan,
+                ];
+            }
+
+            if ($plan['updatable_count'] === 0) {
+                return [
+                    'error' => 'No changes detected for the selected students.',
+                    'status' => 422,
+                    'plan' => $plan,
+                ];
+            }
+
+            $createdCombinationIdsBySignature = [];
+            foreach ($plan['new_combinations'] as $signature => $combSpec) {
+                $newComb = SubjectCombination::create([
+                    'combination_name' => $combSpec['name'],
+                    'class_id' => $combSpec['class_id'],
+                    'streams' => $combSpec['streams'],
+                    'is_delete' => 0,
+                ]);
+                // Ensure is_delete is 0 if column is not in $fillable
+                DB::connection('dynamic')->table('subject_combinations')
+                    ->where('id', $newComb->id)
+                    ->update(['is_delete' => 0]);
+
+                $attachData = [];
+                foreach (array_values($combSpec['ordered_subject_ids']) as $idx => $subjectId) {
+                    $attachData[$subjectId] = ['subject_order' => $idx + 1];
+                }
+                if (!empty($attachData)) {
+                    $newComb->subjects()->attach($attachData);
+                }
+
+                $createdCombinationIdsBySignature[$signature] = (int) $newComb->id;
+            }
+
+            $updatedCount = 0;
+            foreach ($plan['rows'] as $row) {
+                if (empty($row['will_update'])) {
+                    continue;
+                }
+
+                $targetCombinationId = $row['target_combination_id']
+                    ?: ($createdCombinationIdsBySignature[$row['target_signature']] ?? null);
+
+                if (!$targetCombinationId) {
+                    continue;
+                }
+
+                $updated = DB::connection('dynamic')->table('subject_assign_student')
+                    ->where('id', $row['assignment_id'])
+                    ->where('is_delete', 0)
+                    ->update([
+                        'assign_this_combtoall' => (string) $targetCombinationId,
+                        'updated_at' => now(),
+                    ]);
+
+                if ($updated) {
+                    $this->syncStudentRegistrationCombination(
+                        (int) $row['student_id'],
+                        (int) $targetCombinationId
+                    );
+                    $updatedCount++;
+                }
+            }
+
+            return [
+                'error' => null,
+                'status' => 200,
+                'updated_count' => $updatedCount,
+                'unchanged_count' => $plan['unchanged_count'],
+                'created_combinations_count' => count($createdCombinationIdsBySignature),
+            ];
+        });
+
+        if (!empty($result['error'])) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $result['error'],
+                'rows' => $result['plan']['rows'] ?? [],
+            ], $result['status']);
+        }
+
+        $msg = $result['updated_count'] . ' student assignment(s) updated successfully.';
+        if (($result['created_combinations_count'] ?? 0) > 0) {
+            $msg .= ' Created ' . $result['created_combinations_count'] . ' new combination(s).';
+        }
+        if (($result['unchanged_count'] ?? 0) > 0) {
+            $msg .= ' ' . $result['unchanged_count'] . ' already matched and remained unchanged.';
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'updated_count' => $result['updated_count'],
+            'unchanged_count' => $result['unchanged_count'],
+            'created_combinations_count' => $result['created_combinations_count'],
+            'message' => $msg,
+        ]);
+    }
+
+    private function validateBulkEditRequest(Request $request): array
+    {
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => [
+                'required',
+                'integer',
+                Rule::exists('dynamic.subject_assign_student', 'id')->where(fn ($q) => $q->where('is_delete', 0)),
+            ],
+            'mode' => 'required|in:switch_combination,modify_subjects',
+            'combination_id' => [
+                'required_if:mode,switch_combination',
+                'nullable',
+                'integer',
+                Rule::exists('dynamic.subject_combinations', 'id')->where(fn ($q) => $q->where('is_delete', 0)),
+            ],
+            'add_subject_ids' => 'nullable|array',
+            'add_subject_ids.*' => [
+                'required',
+                'integer',
+                Rule::exists('dynamic.subjectmaster', 'id')->where(fn ($q) => $q->where('is_delete', 0)),
+            ],
+            'remove_subject_ids' => 'nullable|array',
+            'remove_subject_ids.*' => [
+                'required',
+                'integer',
+                Rule::exists('dynamic.subjectmaster', 'id')->where(fn ($q) => $q->where('is_delete', 0)),
+            ],
+            'replace_from_subject_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('dynamic.subjectmaster', 'id')->where(fn ($q) => $q->where('is_delete', 0)),
+            ],
+            'replace_to_subject_id' => [
+                'nullable',
+                'integer',
+                'required_with:replace_from_subject_id',
+                Rule::exists('dynamic.subjectmaster', 'id')->where(fn ($q) => $q->where('is_delete', 0)),
+            ],
+            'custom_combination_name' => 'nullable|string|max:150',
+        ], [
+            'ids.required' => 'Please select at least one student assignment.',
+            'combination_id.required_if' => 'Please select a target subject combination.',
+            'replace_to_subject_id.required_with' => 'Please choose the replacement subject.',
+        ]);
+
+        if ($validated['mode'] === 'modify_subjects') {
+            $addIds = array_values(array_unique(array_map('intval', $validated['add_subject_ids'] ?? [])));
+            $removeIds = array_values(array_unique(array_map('intval', $validated['remove_subject_ids'] ?? [])));
+            $replaceFrom = isset($validated['replace_from_subject_id']) ? (int) $validated['replace_from_subject_id'] : null;
+            $replaceTo = isset($validated['replace_to_subject_id']) ? (int) $validated['replace_to_subject_id'] : null;
+
+            if (empty($addIds) && empty($removeIds) && !$replaceFrom) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'mode' => ['Choose at least one subject action (Add, Remove, or Replace).'],
+                ]);
+            }
+
+            if ($replaceFrom && $replaceTo && $replaceFrom === $replaceTo) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'replace_to_subject_id' => ['Replacement subject must be different from the original subject.'],
+                ]);
+            }
+        }
+
+        return $validated;
+    }
+
+    private function buildBulkEditPlan(array $validated): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $validated['ids'])));
+        $assignments = SubjectAssignStudent::with([
+            'Student',
+            'combination.subjects' => fn ($q) => $q->orderBy('combination_subject.subject_order'),
+        ])
+            ->whereIn('id', $ids)
+            ->where('is_delete', 0)
+            ->get()
+            ->sortBy(fn ($item) => array_search((int) $item->id, $ids, true))
+            ->values();
+
+        if ($assignments->isEmpty()) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'ids' => ['No active student assignments were found for the selection.'],
+            ]);
+        }
+
+        $allCombinations = SubjectCombination::with([
+            'subjects' => fn ($q) => $q->orderBy('combination_subject.subject_order'),
+        ])
+            ->where('is_delete', 0)
+            ->orderBy('id')
+            ->get();
+
+        $allSubjects = Subject::where('is_delete', 0)->get()->keyBy('id');
+        $existingBySignature = [];
+        $usedCombinationNames = [];
+
+        foreach ($allCombinations as $comb) {
+            $usedCombinationNames[strtoupper(trim((string) $comb->combination_name))] = true;
+            $sig = $this->canonicalSubjectSignature($comb->subjects->pluck('id')->all());
+            if ($sig !== '' && !isset($existingBySignature[$sig])) {
+                $existingBySignature[$sig] = $comb;
+            }
+        }
+
+        $mode = $validated['mode'];
+        $targetSwitchComb = $mode === 'switch_combination'
+            ? $allCombinations->firstWhere('id', (int) $validated['combination_id'])
+            : null;
+
+        if ($mode === 'switch_combination' && !$targetSwitchComb) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'combination_id' => ['Selected subject combination was not found.'],
+            ]);
+        }
+
+        $addIds = array_values(array_unique(array_map('intval', $validated['add_subject_ids'] ?? [])));
+        $removeIds = array_values(array_unique(array_map('intval', $validated['remove_subject_ids'] ?? [])));
+        $replaceFrom = isset($validated['replace_from_subject_id']) ? (int) $validated['replace_from_subject_id'] : null;
+        $replaceTo = isset($validated['replace_to_subject_id']) ? (int) $validated['replace_to_subject_id'] : null;
+        $customName = trim((string) ($validated['custom_combination_name'] ?? ''));
+
+        $rows = [];
+        $newCombinations = [];
+        $hasErrors = false;
+        $updatableCount = 0;
+        $unchangedCount = 0;
+
+        foreach ($assignments as $assignment) {
+            $currentComb = $assignment->combination;
+            $currentSubjectIds = $currentComb
+                ? $currentComb->subjects->pluck('id')->map(fn ($id) => (int) $id)->values()->all()
+                : [];
+            $currentSubjectNames = array_values(array_filter(array_map(
+                fn ($sid) => optional($allSubjects->get($sid))->subject_name,
+                $currentSubjectIds
+            )));
+
+            if ($mode === 'switch_combination') {
+                $targetSubjectIds = $targetSwitchComb->subjects->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+                $targetSignature = $this->canonicalSubjectSignature($targetSubjectIds);
+                $targetCombId = (int) $targetSwitchComb->id;
+                $targetCombName = $targetSwitchComb->combination_name;
+                $targetAction = ((int) $assignment->assign_this_combtoall === $targetCombId)
+                    ? 'no_change'
+                    : 'switch_existing';
+            } else {
+                $workingIds = [];
+                foreach ($currentSubjectIds as $sid) {
+                    $mappedId = ($replaceFrom && $replaceTo && $sid === $replaceFrom) ? $replaceTo : $sid;
+                    if (!in_array($mappedId, $removeIds, true) && !in_array($mappedId, $workingIds, true)) {
+                        $workingIds[] = $mappedId;
+                    }
+                }
+                foreach ($addIds as $addId) {
+                    if (!in_array($addId, $removeIds, true) && !in_array($addId, $workingIds, true)) {
+                        $workingIds[] = $addId;
+                    }
+                }
+
+                $targetSubjectIds = $workingIds;
+                $targetSignature = $this->canonicalSubjectSignature($targetSubjectIds);
+                $currentSignature = $this->canonicalSubjectSignature($currentSubjectIds);
+
+                if (empty($targetSubjectIds)) {
+                    $hasErrors = true;
+                    $rows[] = [
+                        'assignment_id' => (int) $assignment->id,
+                        'student_id' => (int) $assignment->students_details,
+                        'student_name' => $assignment->Student->student_name ?? 'N/A',
+                        'scholar_no' => $assignment->Student->scholar_no ?? 'N/A',
+                        'class_name' => $assignment->class_name ?? 'N/A',
+                        'section_name' => $assignment->section_name ?? 'N/A',
+                        'current_combination_id' => (int) $assignment->assign_this_combtoall,
+                        'current_combination_name' => $currentComb->combination_name ?? 'N/A',
+                        'current_subjects' => $currentSubjectNames,
+                        'target_combination_id' => null,
+                        'target_combination_name' => '-',
+                        'target_subjects' => [],
+                        'target_signature' => '',
+                        'action' => 'error',
+                        'error' => 'At least one subject must remain in the combination.',
+                        'will_update' => false,
+                    ];
+                    continue;
+                }
+
+                if ($targetSignature === $currentSignature && $currentComb) {
+                    $targetCombId = (int) $currentComb->id;
+                    $targetCombName = $currentComb->combination_name;
+                    $targetAction = 'no_change';
+                } elseif (isset($existingBySignature[$targetSignature])) {
+                    $matched = $existingBySignature[$targetSignature];
+                    $targetCombId = (int) $matched->id;
+                    $targetCombName = $matched->combination_name;
+                    $targetAction = ((int) $assignment->assign_this_combtoall === $targetCombId)
+                        ? 'no_change'
+                        : 'reuse_existing';
+                } else {
+                    if (!isset($newCombinations[$targetSignature])) {
+                        $proposedName = $this->generateUniqueCombinationName(
+                            $customName,
+                            $currentComb ? $currentComb->combination_name : null,
+                            $assignment->class_name,
+                            $targetSubjectIds,
+                            $allSubjects,
+                            $usedCombinationNames
+                        );
+                        $newCombinations[$targetSignature] = [
+                            'name' => $proposedName,
+                            'class_id' => $currentComb->class_id ?? null,
+                            'streams' => $currentComb->streams ?? null,
+                            'ordered_subject_ids' => $targetSubjectIds,
+                        ];
+                    }
+                    $targetCombId = null;
+                    $targetCombName = $newCombinations[$targetSignature]['name'];
+                    $targetAction = 'create_new';
+                }
+            }
+
+            $willUpdate = $targetAction !== 'no_change';
+            if ($willUpdate) {
+                $updatableCount++;
+            } else {
+                $unchangedCount++;
+            }
+
+            $targetSubjectNames = array_values(array_filter(array_map(
+                fn ($sid) => optional($allSubjects->get($sid))->subject_name,
+                $targetSubjectIds
+            )));
+
+            $rows[] = [
+                'assignment_id' => (int) $assignment->id,
+                'student_id' => (int) $assignment->students_details,
+                'student_name' => $assignment->Student->student_name ?? 'N/A',
+                'scholar_no' => $assignment->Student->scholar_no ?? 'N/A',
+                'class_name' => $assignment->class_name ?? 'N/A',
+                'section_name' => $assignment->section_name ?? 'N/A',
+                'current_combination_id' => (int) $assignment->assign_this_combtoall,
+                'current_combination_name' => $currentComb->combination_name ?? 'N/A',
+                'current_subjects' => $currentSubjectNames,
+                'target_combination_id' => $targetCombId,
+                'target_combination_name' => $targetCombName,
+                'target_subjects' => $targetSubjectNames,
+                'target_signature' => $targetSignature,
+                'action' => $targetAction,
+                'error' => null,
+                'will_update' => $willUpdate,
+            ];
+        }
+
+        return [
+            'has_errors' => $hasErrors,
+            'updatable_count' => $updatableCount,
+            'unchanged_count' => $unchangedCount,
+            'new_combinations' => $newCombinations,
+            'rows' => $rows,
+        ];
+    }
+
+    private function canonicalSubjectSignature(array $subjectIds): string
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $subjectIds))));
+        sort($ids);
+        return implode(',', $ids);
+    }
+
+    private function generateUniqueCombinationName(
+        string $customName,
+        ?string $baseName,
+        ?string $className,
+        array $subjectIds,
+        $subjectsMap,
+        array &$usedNames
+    ): string {
+        if ($customName !== '') {
+            $candidateBase = strtoupper($customName);
+        } elseif (!empty($baseName)) {
+            $candidateBase = strtoupper(trim($baseName)) . ' (UPDATED)';
+        } else {
+            $names = array_values(array_filter(array_map(
+                fn ($sid) => strtoupper(trim((string) optional($subjectsMap->get($sid))->subject_name)),
+                array_slice($subjectIds, 0, 4)
+            )));
+            $prefix = $className ? strtoupper(trim($className)) . ' - ' : '';
+            $candidateBase = $prefix . implode(' + ', $names);
+        }
+
+        $candidateBase = substr($candidateBase, 0, 130);
+        $candidate = $candidateBase;
+        $suffix = 2;
+        while (isset($usedNames[$candidate])) {
+            $candidate = substr($candidateBase, 0, 120) . ' #' . $suffix;
+            $suffix++;
+        }
+        $usedNames[$candidate] = true;
+        return $candidate;
+    }
+
+    private function syncStudentRegistrationCombination(int $studentId, int $combinationId): void
+    {
+        $student = DB::connection('dynamic')->table('student_registration')->where('id', $studentId)->first();
+        if (!$student || empty($student->json_str)) {
+            return;
+        }
+
+        $comb = DB::connection('dynamic')->table('subject_combinations')->where('id', $combinationId)->first();
+        $json = json_decode($student->json_str, true);
+        if (!is_array($json)) {
+            return;
+        }
+
+        $json['combination_id'] = (string) $combinationId;
+        if ($comb && !empty($comb->streams)) {
+            $json['stream_id'] = $comb->streams;
+        }
+
+        DB::connection('dynamic')->table('student_registration')
+            ->where('id', $student->id)
+            ->update([
+                'json_str' => json_encode($json),
+                'updated_at' => now(),
+            ]);
     }
 
     public function delete($id){

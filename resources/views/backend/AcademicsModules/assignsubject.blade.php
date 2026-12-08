@@ -218,8 +218,9 @@
                                             </div>
                                         </div>
                                     </div>
-                                    <div class="mb-2">
+                                    <div class="mb-2 d-flex flex-wrap align-items-center gap-2">
                                         <span class="badge badge-info" id="saved_assignment_result_count">0 records</span>
+                                        <button type="button" id="bulk_edit_saved_assignments" class="btn btn-warning btn-sm ml-2" disabled>Bulk Edit</button>
                                         <button type="button" id="bulk_delete_saved_assignments" class="btn btn-danger btn-sm ml-2" disabled>Delete Selected</button>
                                     </div>
                                     <div class="table-responsive">
@@ -246,9 +247,14 @@
                                                 @if (!empty($subjectsassign))
                                                     @foreach ($subjectsassign as $streams)
                                                         <tr class="saved-assignment-row"
+                                                            data-id="{{ $streams->id }}"
+                                                            data-student-id="{{ $streams->students_details }}"
+                                                            data-student-name="{{ $streams->Student->student_name ?? 'N/A' }}"
+                                                            data-scholar-no="{{ $streams->Student->scholar_no ?? 'N/A' }}"
                                                             data-class="{{ $streams->class_name }}"
                                                             data-section="{{ $streams->section_name }}"
-                                                            data-combination="{{ $streams->assign_this_combtoall }}">
+                                                            data-combination="{{ $streams->assign_this_combtoall }}"
+                                                            data-combination-name="{{ $streams->combination->combination_name ?? 'N/A' }}">
                                                             <td>
                                                                 <input type="checkbox" class="saved-assignment-delete-check" value="{{ $streams->id }}">
                                                                 <span class="saved-assignment-sr">{{ ++$i }}</span>
@@ -296,8 +302,311 @@
         </div>
         <!-- end of main-content -->
     </div>
+
+    <!-- Bulk Edit Subject Combinations Modal -->
+    <div class="modal fade" id="bulkEditSavedAssignmentsModal" tabindex="-1" role="dialog" aria-labelledby="bulkEditSavedAssignmentsModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-xl" role="document">
+            <div class="modal-content bulk-edit-modal-content">
+                <div class="modal-header bulk-edit-modal-header">
+                    <h5 class="modal-title font-weight-bold mb-0 d-flex align-items-center" id="bulkEditSavedAssignmentsModalLabel">
+                        <span>Bulk Edit Student Subject Combinations</span>
+                        <span class="bulk-edit-header-count-pill ml-2" id="bulk_edit_selected_badge">0 selected</span>
+                    </h5>
+                    <button type="button" class="close text-white opacity-100" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Close" style="opacity: 1; text-shadow: none;">
+                        <span aria-hidden="true">&times;</span>
+                    </button>
+                </div>
+                <div class="modal-body bulk-edit-modal-body">
+                    <div class="form-group mb-3">
+                        <label class="font-weight-bold d-block bulk-edit-section-label">Choose Bulk Edit Operation</label>
+                        <div class="d-flex flex-wrap" style="gap: 12px;">
+                            <label class="bulk-edit-mode-option mb-0" for="bulk_mode_switch">
+                                <input class="bulk-edit-mode-radio mr-2" type="radio" name="bulk_edit_mode" id="bulk_mode_switch" value="switch_combination" checked>
+                                <span>Replace / Switch to an Existing Subject Combination</span>
+                            </label>
+                            <label class="bulk-edit-mode-option mb-0" for="bulk_mode_modify">
+                                <input class="bulk-edit-mode-radio mr-2" type="radio" name="bulk_edit_mode" id="bulk_mode_modify" value="modify_subjects">
+                                <span>Add, Remove, or Replace Subjects in Current Combinations</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="bulk_edit_switch_panel" class="bulk-edit-panel p-3 mb-3">
+                        <div class="form-group mb-2">
+                            <label for="bulk_edit_target_combination" class="font-weight-bold bulk-edit-section-label">Target Subject Combination <span class="text-danger">*</span></label>
+                            <select id="bulk_edit_target_combination" class="form-control">
+                                <option value="">-- Select Target Combination --</option>
+                                @foreach ($comlist as $com)
+                                    <option value="{{ $com->id }}">{{ $com->combination_name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div id="bulk_edit_target_subjects_preview" class="small" style="color: #4b5563;">
+                            Select a combination to view its subjects.
+                        </div>
+                    </div>
+
+                    <div id="bulk_edit_modify_panel" class="bulk-edit-panel p-3 mb-3" style="display: none;">
+                        <p class="small mb-2" style="color: #4b5563;">
+                            Unselected students sharing the old combination will <strong>not</strong> be affected. If the modified subject list matches an existing combination, it will be reused automatically to prevent duplicates.
+                        </p>
+                        <div class="row">
+                            <div class="col-md-4 form-group mb-3">
+                                <label for="bulk_edit_add_subjects" class="font-weight-bold bulk-edit-section-label">Add Subject(s)</label>
+                                <select id="bulk_edit_add_subjects" class="form-control" multiple size="6">
+                                    @foreach (($subjects ?? collect()) as $subj)
+                                        <option value="{{ $subj->id }}">{{ $subj->subject_name }}{{ $subj->subject_type ? ' (' . $subj->subject_type . ')' : '' }}</option>
+                                    @endforeach
+                                </select>
+                                <small style="color: #6b7280;">Hold Ctrl / Cmd to select multiple subjects to add.</small>
+                            </div>
+                            <div class="col-md-4 form-group mb-3">
+                                <label for="bulk_edit_remove_subjects" class="font-weight-bold bulk-edit-section-label">Remove Subject(s)</label>
+                                <select id="bulk_edit_remove_subjects" class="form-control" multiple size="6">
+                                    @foreach (($subjects ?? collect()) as $subj)
+                                        <option value="{{ $subj->id }}">{{ $subj->subject_name }}{{ $subj->subject_type ? ' (' . $subj->subject_type . ')' : '' }}</option>
+                                    @endforeach
+                                </select>
+                                <small style="color: #6b7280;">Hold Ctrl / Cmd to select multiple subjects to remove.</small>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="form-group mb-2">
+                                    <label for="bulk_edit_replace_from" class="font-weight-bold bulk-edit-section-label">Replace Subject (From)</label>
+                                    <select id="bulk_edit_replace_from" class="form-control">
+                                        <option value="">-- Optional: Subject to replace --</option>
+                                        @foreach (($subjects ?? collect()) as $subj)
+                                            <option value="{{ $subj->id }}">{{ $subj->subject_name }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="form-group mb-2">
+                                    <label for="bulk_edit_replace_to" class="font-weight-bold bulk-edit-section-label">With Subject (To)</label>
+                                    <select id="bulk_edit_replace_to" class="form-control">
+                                        <option value="">-- Replacement subject --</option>
+                                        @foreach (($subjects ?? collect()) as $subj)
+                                            <option value="{{ $subj->id }}">{{ $subj->subject_name }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="form-group mb-0">
+                                    <label for="bulk_edit_custom_name" class="font-weight-bold bulk-edit-section-label">New Combination Name (Optional)</label>
+                                    <input type="text" id="bulk_edit_custom_name" class="form-control" maxlength="150" placeholder="Auto-generated if left blank">
+                                    <small style="color: #6b7280;">Used only if a new combination needs to be created.</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="font-weight-bold mb-0 bulk-edit-section-label">Preview of Selected Students &amp; Updated Subject Combinations</h6>
+                        <button type="button" id="bulk_edit_generate_preview_btn" class="btn btn-primary btn-sm">
+                            Refresh Preview
+                        </button>
+                    </div>
+                    <div id="bulk_edit_preview_summary" class="small mb-2" style="color: #4b5563;">
+                        Select an operation above and click <strong>Refresh Preview</strong> to inspect updated combinations before saving.
+                    </div>
+                    <div id="bulk_edit_preview_error" class="alert alert-danger py-2" style="display: none;"></div>
+                    <div class="table-responsive bulk-edit-preview-wrap" style="max-height: 320px; overflow-y: auto;">
+                        <table class="table table-sm table-bordered mb-0 bulk-edit-preview-table" id="bulk_edit_preview_table">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th>Student</th>
+                                    <th>Class / Section</th>
+                                    <th>Current Combination &amp; Subjects</th>
+                                    <th>Updated Combination &amp; Subjects</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="bulk_edit_preview_tbody">
+                                <tr>
+                                    <td colspan="6" class="text-center" style="color: #6b7280;">No preview generated yet.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer bulk-edit-modal-footer">
+                    <button type="button" class="btn bulk-edit-cancel-btn" data-dismiss="modal" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" id="bulk_edit_confirm_save_btn" class="btn btn-success" disabled>
+                        Confirm &amp; Update Selected Students
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@10"></script>
     <style>
+        .bulk-edit-modal-content {
+            background-color: #ffffff;
+            border: 1px solid #d9cff0;
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 18px 45px rgba(45, 22, 77, 0.18);
+        }
+
+        .bulk-edit-modal-header {
+            background: linear-gradient(135deg, #663399 0%, #4b237a 100%);
+            color: #ffffff;
+            border-bottom: 1px solid #4b237a;
+            padding: 14px 20px;
+        }
+
+        .bulk-edit-modal-header .modal-title {
+            color: #ffffff;
+        }
+
+        .bulk-edit-header-count-pill {
+            display: inline-block;
+            background-color: #ffffff;
+            color: #4b237a;
+            font-size: 12px;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 999px;
+            line-height: 1.2;
+        }
+
+        .bulk-edit-modal-body {
+            background-color: #ffffff;
+            color: #1f2937;
+            padding: 18px 20px;
+        }
+
+        .bulk-edit-section-label {
+            color: #2e1a47;
+        }
+
+        .bulk-edit-mode-option {
+            display: inline-flex;
+            align-items: center;
+            background-color: #faf8ff;
+            border: 1px solid #ddd4ee;
+            border-radius: 6px;
+            padding: 8px 14px;
+            color: #2e1a47;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .bulk-edit-panel {
+            background-color: #faf8ff;
+            border: 1px solid #e2d9f3;
+            border-radius: 8px;
+        }
+
+        .bulk-edit-preview-wrap {
+            background-color: #ffffff;
+            border: 1px solid #e2d9f3;
+            border-radius: 8px;
+        }
+
+        .bulk-edit-preview-table {
+            background-color: #ffffff;
+            color: #1f2937;
+        }
+
+        .bulk-edit-preview-table thead th {
+            background-color: #f3effc;
+            color: #3b1d66;
+            border-color: #ddd4ee;
+            font-weight: 700;
+            position: sticky;
+            top: 0;
+            z-index: 1;
+        }
+
+        .bulk-edit-preview-table tbody tr {
+            background-color: #ffffff;
+        }
+
+        .bulk-edit-preview-table tbody tr:nth-child(even) {
+            background-color: #fcfaff;
+        }
+
+        .bulk-edit-preview-table td {
+            border-color: #ebe5f7;
+            vertical-align: middle;
+        }
+
+        .bulk-subj-badge {
+            display: inline-block;
+            background-color: #ede9fe;
+            color: #3b1d66;
+            border: 1px solid #c4b5fd;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+            line-height: 1.3;
+            padding: 3px 8px;
+            margin: 0 4px 4px 0;
+        }
+
+        .bulk-subj-badge-added {
+            background-color: #dcfce7;
+            color: #166534;
+            border-color: #86efac;
+        }
+
+        .bulk-status-badge {
+            display: inline-block;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+            line-height: 1.3;
+            padding: 4px 10px;
+            white-space: nowrap;
+        }
+
+        .bulk-status-pending {
+            background-color: #ede9fe;
+            color: #4c1d95;
+            border: 1px solid #c4b5fd;
+        }
+
+        .bulk-status-unchanged {
+            background-color: #e0f2fe;
+            color: #075985;
+            border: 1px solid #bae6fd;
+        }
+
+        .bulk-status-update-existing {
+            background-color: #dbeafe;
+            color: #1e40af;
+            border: 1px solid #93c5fd;
+        }
+
+        .bulk-status-update-new {
+            background-color: #dcfce7;
+            color: #166534;
+            border: 1px solid #86efac;
+        }
+
+        .bulk-status-error {
+            background-color: #fee2e2;
+            color: #991b1b;
+            border: 1px solid #fca5a5;
+        }
+
+        .bulk-edit-modal-footer {
+            background-color: #ffffff;
+            border-top: 1px solid #e2d9f3;
+            padding: 12px 20px;
+        }
+
+        .bulk-edit-cancel-btn {
+            background-color: #ffffff;
+            color: #3b1d66;
+            border: 1px solid #c4b5fd;
+            font-weight: 600;
+        }
+
+        .bulk-edit-cancel-btn:hover {
+            background-color: #f5f3ff;
+            color: #2e1a47;
+        }
+
         #zero_configuration_table_filter {
             display: flex;
             justify-content: flex-end;
@@ -701,6 +1010,10 @@
             const filteredCheckboxes = filteredRows.find('.saved-assignment-delete-check');
             const checkedFilteredCount = filteredCheckboxes.filter(':checked').length;
 
+            $('#bulk_edit_saved_assignments')
+                .prop('disabled', selectedCount === 0)
+                .text(selectedCount > 0 ? 'Bulk Edit (' + selectedCount + ')' : 'Bulk Edit');
+
             $('#bulk_delete_saved_assignments')
                 .prop('disabled', selectedCount === 0)
                 .text(selectedCount > 0 ? 'Delete Selected (' + selectedCount + ')' : 'Delete Selected');
@@ -716,17 +1029,28 @@
 
         function placeSavedAssignmentBulkDeleteButton() {
             const filter = $('#zero_configuration_table_filter');
-            const button = $('#bulk_delete_saved_assignments');
+            const deleteBtn = $('#bulk_delete_saved_assignments');
+            const editBtn = $('#bulk_edit_saved_assignments');
 
-            if (!filter.length || !button.length || filter.find('#bulk_delete_saved_assignments').length) {
+            if (!filter.length) {
                 return;
             }
 
-            button
-                .detach()
-                .removeClass('btn-sm ml-2')
-                .addClass('saved-assignment-delete-toolbar-btn')
-                .prependTo(filter);
+            if (deleteBtn.length && !filter.find('#bulk_delete_saved_assignments').length) {
+                deleteBtn
+                    .detach()
+                    .removeClass('btn-sm ml-2')
+                    .addClass('saved-assignment-delete-toolbar-btn')
+                    .prependTo(filter);
+            }
+
+            if (editBtn.length && !filter.find('#bulk_edit_saved_assignments').length) {
+                editBtn
+                    .detach()
+                    .removeClass('btn-sm ml-2')
+                    .addClass('saved-assignment-edit-toolbar-btn')
+                    .prependTo(filter);
+            }
         }
 
         function registerSavedAssignmentFilter() {
@@ -955,6 +1279,375 @@
                     error: function (xhr) {
                         toastr.error(xhr.responseJSON?.message || 'Bulk delete failed. Please try again.');
                         updateSavedAssignmentBulkDeleteState();
+                    }
+                });
+            });
+        });
+    </script>
+    <script>
+        const bulkEditCombinationSubjectsMap = @json(
+            $comlist->mapWithKeys(function ($c) {
+                return [
+                    $c->id => ($c->subjects ? $c->subjects->pluck('subject_name')->values()->all() : []),
+                ];
+            })
+        );
+        let lastValidBulkEditPayload = null;
+
+        function escapeBulkHtml(value) {
+            return $('<div>').text(value === null || value === undefined ? '' : String(value)).html();
+        }
+
+        function showBulkEditModal() {
+            const modalEl = document.getElementById('bulkEditSavedAssignmentsModal');
+            if (!modalEl) {
+                return;
+            }
+
+            if (modalEl.parentNode !== document.body) {
+                document.body.appendChild(modalEl);
+            }
+
+            if (window.jQuery && typeof window.jQuery.fn.modal === 'function') {
+                try {
+                    window.jQuery(modalEl).modal('show');
+                    return;
+                } catch (err) {
+                    console.warn('jQuery modal show error:', err);
+                }
+            }
+
+            if (window.bootstrap && window.bootstrap.Modal) {
+                try {
+                    if (typeof window.bootstrap.Modal.getOrCreateInstance === 'function') {
+                        window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                        return;
+                    }
+                    const modalObj = (typeof window.bootstrap.Modal.getInstance === 'function'
+                        ? window.bootstrap.Modal.getInstance(modalEl)
+                        : null) || new window.bootstrap.Modal(modalEl);
+                    modalObj.show();
+                    return;
+                } catch (err) {
+                    console.warn('Bootstrap modal show error:', err);
+                }
+            }
+
+            modalEl.classList.add('show');
+            modalEl.style.display = 'block';
+            modalEl.removeAttribute('aria-hidden');
+            modalEl.setAttribute('aria-modal', 'true');
+            document.body.classList.add('modal-open');
+
+            if (!document.getElementById('bulkEditModalBackdropFallback') && !document.querySelector('.modal-backdrop')) {
+                const backdrop = document.createElement('div');
+                backdrop.className = 'modal-backdrop fade show';
+                backdrop.id = 'bulkEditModalBackdropFallback';
+                backdrop.onclick = hideBulkEditModal;
+                document.body.appendChild(backdrop);
+            }
+        }
+
+        function hideBulkEditModal() {
+            const modalEl = document.getElementById('bulkEditSavedAssignmentsModal');
+            if (!modalEl) {
+                return;
+            }
+
+            if (window.jQuery && typeof window.jQuery.fn.modal === 'function') {
+                try {
+                    window.jQuery(modalEl).modal('hide');
+                    return;
+                } catch (err) {
+                    console.warn('jQuery modal hide error:', err);
+                }
+            }
+
+            if (window.bootstrap && window.bootstrap.Modal) {
+                try {
+                    const modalObj = typeof window.bootstrap.Modal.getInstance === 'function'
+                        ? window.bootstrap.Modal.getInstance(modalEl)
+                        : null;
+                    if (modalObj) {
+                        modalObj.hide();
+                        return;
+                    }
+                } catch (err) {
+                    console.warn('Bootstrap modal hide error:', err);
+                }
+            }
+
+            modalEl.classList.remove('show');
+            modalEl.style.display = 'none';
+            modalEl.setAttribute('aria-hidden', 'true');
+            modalEl.removeAttribute('aria-modal');
+            document.body.classList.remove('modal-open');
+
+            const fallbackBackdrop = document.getElementById('bulkEditModalBackdropFallback');
+            if (fallbackBackdrop) {
+                fallbackBackdrop.remove();
+            }
+            $('.modal-backdrop').remove();
+        }
+
+        function collectBulkEditPayload() {
+            const ids = getSavedAssignmentSelectedIds();
+            const mode = $('input[name="bulk_edit_mode"]:checked').val() || 'switch_combination';
+
+            return {
+                _token: $('meta[name="csrf-token"]').attr('content'),
+                ids: ids,
+                mode: mode,
+                combination_id: mode === 'switch_combination' ? ($('#bulk_edit_target_combination').val() || '') : null,
+                add_subject_ids: mode === 'modify_subjects' ? ($('#bulk_edit_add_subjects').val() || []) : [],
+                remove_subject_ids: mode === 'modify_subjects' ? ($('#bulk_edit_remove_subjects').val() || []) : [],
+                replace_from_subject_id: mode === 'modify_subjects' ? ($('#bulk_edit_replace_from').val() || '') : null,
+                replace_to_subject_id: mode === 'modify_subjects' ? ($('#bulk_edit_replace_to').val() || '') : null,
+                custom_combination_name: mode === 'modify_subjects' ? ($('#bulk_edit_custom_name').val() || '').trim() : ''
+            };
+        }
+
+        function renderSelectedStudentsInitialPreview() {
+            const selectedRows = getSavedAssignmentRows().filter(function () {
+                return $(this).find('.saved-assignment-delete-check').is(':checked');
+            });
+            const tbody = $('#bulk_edit_preview_tbody');
+            tbody.empty();
+
+            selectedRows.each(function (idx) {
+                const row = $(this);
+                const combId = row.data('combination');
+                const subjects = bulkEditCombinationSubjectsMap[combId] || [];
+                const subjectsBadges = subjects.length
+                    ? subjects.map(s => '<span class="bulk-subj-badge">' + escapeBulkHtml(s) + '</span>').join('')
+                    : '<span class="small" style="color: #6b7280;">No subjects mapped</span>';
+
+                tbody.append(
+                    '<tr>' +
+                        '<td>' + (idx + 1) + '</td>' +
+                        '<td><strong>' + escapeBulkHtml(row.data('student-name')) + '</strong><div class="small" style="color: #6b7280;">Scholar: ' + escapeBulkHtml(row.data('scholar-no')) + '</div></td>' +
+                        '<td>' + escapeBulkHtml(row.data('class')) + ' - ' + escapeBulkHtml(row.data('section') || 'N/A') + '</td>' +
+                        '<td><div class="font-weight-bold mb-1" style="color: #2e1a47;">' + escapeBulkHtml(row.data('combination-name')) + '</div><div>' + subjectsBadges + '</div></td>' +
+                        '<td class="small" style="color: #6b7280;">Click <em>Refresh Preview</em> or choose a change above</td>' +
+                        '<td><span class="bulk-status-badge bulk-status-pending">Pending Preview</span></td>' +
+                    '</tr>'
+                );
+            });
+
+            $('#bulk_edit_preview_error').hide().text('');
+            $('#bulk_edit_confirm_save_btn').prop('disabled', true);
+            lastValidBulkEditPayload = null;
+        }
+
+        function renderPreviewRows(response) {
+            const rows = response.rows || [];
+            const tbody = $('#bulk_edit_preview_tbody');
+            tbody.empty();
+
+            rows.forEach(function (row, idx) {
+                const currentBadges = (row.current_subjects || []).length
+                    ? row.current_subjects.map(s => '<span class="bulk-subj-badge">' + escapeBulkHtml(s) + '</span>').join('')
+                    : '<span class="small" style="color: #6b7280;">None</span>';
+
+                const targetBadges = (row.target_subjects || []).length
+                    ? row.target_subjects.map(function (s) {
+                        const isAdded = (row.current_subjects || []).indexOf(s) === -1;
+                        return '<span class="bulk-subj-badge' + (isAdded ? ' bulk-subj-badge-added' : '') + '">' + escapeBulkHtml(s) + '</span>';
+                    }).join('')
+                    : '<span class="small" style="color: #6b7280;">None</span>';
+
+                let statusBadge = '<span class="bulk-status-badge bulk-status-unchanged">No Change</span>';
+                if (row.action === 'error') {
+                    statusBadge = '<span class="bulk-status-badge bulk-status-error">Invalid</span><div class="small text-danger mt-1">' + escapeBulkHtml(row.error) + '</div>';
+                } else if (row.action === 'create_new') {
+                    statusBadge = '<span class="bulk-status-badge bulk-status-update-new">Will Update (New Comb)</span>';
+                } else if (row.action === 'reuse_existing' || row.action === 'switch_existing') {
+                    statusBadge = '<span class="bulk-status-badge bulk-status-update-existing">Will Update (Existing Comb)</span>';
+                }
+
+                tbody.append(
+                    '<tr>' +
+                        '<td>' + (idx + 1) + '</td>' +
+                        '<td><strong>' + escapeBulkHtml(row.student_name) + '</strong><div class="small" style="color: #6b7280;">Scholar: ' + escapeBulkHtml(row.scholar_no) + '</div></td>' +
+                        '<td>' + escapeBulkHtml(row.class_name) + ' - ' + escapeBulkHtml(row.section_name || 'N/A') + '</td>' +
+                        '<td><div class="font-weight-bold mb-1" style="color: #2e1a47;">' + escapeBulkHtml(row.current_combination_name) + '</div><div>' + currentBadges + '</div></td>' +
+                        '<td><div class="font-weight-bold mb-1" style="color: #2e1a47;">' + escapeBulkHtml(row.target_combination_name) + '</div><div>' + targetBadges + '</div></td>' +
+                        '<td>' + statusBadge + '</td>' +
+                    '</tr>'
+                );
+            });
+        }
+
+        function requestBulkEditPreview() {
+            const payload = collectBulkEditPayload();
+            if (!payload.ids || payload.ids.length === 0) {
+                toastr.warning('Please select at least one student assignment.');
+                return;
+            }
+
+            if (payload.mode === 'switch_combination' && !payload.combination_id) {
+                renderSelectedStudentsInitialPreview();
+                $('#bulk_edit_preview_summary').text('Select a target combination to preview updates.');
+                return;
+            }
+
+            if (
+                payload.mode === 'modify_subjects'
+                && (!payload.add_subject_ids || payload.add_subject_ids.length === 0)
+                && (!payload.remove_subject_ids || payload.remove_subject_ids.length === 0)
+                && !payload.replace_from_subject_id
+            ) {
+                renderSelectedStudentsInitialPreview();
+                $('#bulk_edit_preview_summary').text('Choose at least one subject to add, remove, or replace.');
+                return;
+            }
+
+            const previewBtn = $('#bulk_edit_generate_preview_btn');
+            previewBtn.prop('disabled', true).text('Loading...');
+            $('#bulk_edit_preview_error').hide().text('');
+            $('#bulk_edit_confirm_save_btn').prop('disabled', true);
+
+            $.ajax({
+                url: "{{ route('AssignSubject.bulkEditPreview') }}",
+                type: 'POST',
+                data: payload,
+                success: function (response) {
+                    renderPreviewRows(response);
+                    const summaryText = response.updatable_count + ' student(s) will be updated, '
+                        + response.unchanged_count + ' unchanged'
+                        + (response.new_combinations_count > 0 ? ', ' + response.new_combinations_count + ' new combination(s) created (duplicates avoided).' : '.');
+                    $('#bulk_edit_preview_summary').html('<strong>Preview:</strong> ' + escapeBulkHtml(summaryText));
+
+                    if (!response.has_errors && response.updatable_count > 0) {
+                        lastValidBulkEditPayload = payload;
+                        $('#bulk_edit_confirm_save_btn').prop('disabled', false);
+                    } else {
+                        lastValidBulkEditPayload = null;
+                        $('#bulk_edit_confirm_save_btn').prop('disabled', true);
+                    }
+                },
+                error: function (xhr) {
+                    const data = xhr.responseJSON || {};
+                    if (data.rows && data.rows.length) {
+                        renderPreviewRows(data);
+                    }
+                    let msg = data.message || 'Unable to generate preview.';
+                    if (data.errors) {
+                        const firstKey = Object.keys(data.errors)[0];
+                        if (firstKey && data.errors[firstKey] && data.errors[firstKey][0]) {
+                            msg = data.errors[firstKey][0];
+                        }
+                    }
+                    $('#bulk_edit_preview_error').text(msg).show();
+                    lastValidBulkEditPayload = null;
+                    $('#bulk_edit_confirm_save_btn').prop('disabled', true);
+                },
+                complete: function () {
+                    previewBtn.prop('disabled', false).text('Refresh Preview');
+                }
+            });
+        }
+
+        $(document).on('click', '#bulk_edit_saved_assignments', function () {
+            const ids = getSavedAssignmentSelectedIds();
+            if (ids.length === 0) {
+                toastr.warning('Please select at least one student assignment.');
+                return;
+            }
+
+            $('#bulk_edit_selected_badge').text(ids.length + ' selected');
+            $('#bulk_mode_switch').prop('checked', true);
+            $('#bulk_edit_switch_panel').show();
+            $('#bulk_edit_modify_panel').hide();
+            $('#bulk_edit_target_combination').val('');
+            $('#bulk_edit_target_subjects_preview').text('Select a combination to view its subjects.');
+            $('#bulk_edit_add_subjects').val([]);
+            $('#bulk_edit_remove_subjects').val([]);
+            $('#bulk_edit_replace_from').val('');
+            $('#bulk_edit_replace_to').val('');
+            $('#bulk_edit_custom_name').val('');
+            $('#bulk_edit_preview_summary').html('Select an operation above and inspect the live preview before confirming.');
+            renderSelectedStudentsInitialPreview();
+            showBulkEditModal();
+        });
+
+        $(document).on('change', '.bulk-edit-mode-radio', function () {
+            const mode = $('input[name="bulk_edit_mode"]:checked').val();
+            if (mode === 'modify_subjects') {
+                $('#bulk_edit_switch_panel').hide();
+                $('#bulk_edit_modify_panel').show();
+            } else {
+                $('#bulk_edit_modify_panel').hide();
+                $('#bulk_edit_switch_panel').show();
+            }
+            requestBulkEditPreview();
+        });
+
+        $(document).on('change', '#bulk_edit_target_combination', function () {
+            const combId = $(this).val();
+            const subjects = combId ? (bulkEditCombinationSubjectsMap[combId] || []) : [];
+            if (!combId) {
+                $('#bulk_edit_target_subjects_preview').text('Select a combination to view its subjects.');
+            } else if (subjects.length === 0) {
+                $('#bulk_edit_target_subjects_preview').text('Subjects: None mapped');
+            } else {
+                $('#bulk_edit_target_subjects_preview').html(
+                    '<strong style="color: #2e1a47;">Subjects:</strong> ' +
+                    subjects.map(s => '<span class="bulk-subj-badge">' + escapeBulkHtml(s) + '</span>').join('')
+                );
+            }
+            requestBulkEditPreview();
+        });
+
+        $(document).on('change', '#bulk_edit_add_subjects, #bulk_edit_remove_subjects, #bulk_edit_replace_from, #bulk_edit_replace_to', requestBulkEditPreview);
+        $(document).on('click', '#bulk_edit_generate_preview_btn', requestBulkEditPreview);
+        $(document).on('click', '#bulkEditSavedAssignmentsModal [data-dismiss="modal"], #bulkEditSavedAssignmentsModal [data-bs-dismiss="modal"]', function (e) {
+            e.preventDefault();
+            hideBulkEditModal();
+        });
+
+        $(document).on('click', '#bulk_edit_confirm_save_btn', function () {
+            const payload = collectBulkEditPayload();
+            const saveBtn = $(this);
+
+            Swal.fire({
+                title: 'Confirm Bulk Edit?',
+                text: 'You are about to update subject combinations for ' + payload.ids.length + ' selected student(s). Unselected students will not be modified.',
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonColor: '#28a745',
+                cancelButtonColor: '#6c757d',
+                confirmButtonText: 'Yes, Update Combinations'
+            }).then((result) => {
+                if (!result.isConfirmed) {
+                    return;
+                }
+
+                saveBtn.prop('disabled', true).text('Updating...');
+
+                $.ajax({
+                    url: "{{ route('AssignSubject.bulkEdit') }}",
+                    type: 'POST',
+                    data: payload,
+                    success: function (response) {
+                        hideBulkEditModal();
+                        toastr.success(response.message || 'Subject combinations updated successfully.');
+                        setTimeout(() => location.reload(), 1000);
+                    },
+                    error: function (xhr) {
+                        const data = xhr.responseJSON || {};
+                        let msg = data.message || 'Bulk edit failed. Please check the preview and try again.';
+                        if (data.errors) {
+                            const firstKey = Object.keys(data.errors)[0];
+                            if (firstKey && data.errors[firstKey] && data.errors[firstKey][0]) {
+                                msg = data.errors[firstKey][0];
+                            }
+                        }
+                        $('#bulk_edit_preview_error').text(msg).show();
+                        toastr.error(msg);
+                    },
+                    complete: function () {
+                        saveBtn.prop('disabled', false).text('Confirm & Update Selected Students');
                     }
                 });
             });
