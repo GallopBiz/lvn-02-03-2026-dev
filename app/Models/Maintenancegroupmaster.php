@@ -9,6 +9,18 @@ class Maintenancegroupmaster extends Model
 {
     use HasFactory;
     protected $table="maintenancegroupmaster";
-    protected $primarykey="id";
-    protected $fillable = ['maintenance_group_name'];
+    protected $primaryKey="id";
+    protected $fillable = ['maintenance_group_name', 'is_delete'];
+
+    protected static function booted()
+    {
+        static::addGlobalScope('active', function ($builder) {
+            $builder->where($builder->getModel()->getTable() . '.is_delete', 0);
+        });
+    }
+
+    public function scopeWithDeleted($query)
+    {
+        return $query->withoutGlobalScope('active');
+    }
 }

@@ -1546,6 +1546,14 @@ Route::get('/basicDeduction/fetch', [BasicDeductionsController::class, 'fetchDed
 	Route::post('/store-bus-maintenance', [MaintenanceController::class, 'storeBusMaintenance'])
 		->name('transport.bus.maintenance.store');
 
+	// Edit & Update a Bus Maintenance entry
+	Route::get('/edit-bus-maintenance/{id}', [MaintenanceController::class, 'editBusMaintenance'])
+		->name('transport.bus.maintenance.edit');
+	Route::post('/update-bus-maintenance/{id}', [MaintenanceController::class, 'updateBusMaintenance'])
+		->name('transport.bus.maintenance.update');
+	Route::get('/print-bus-maintenance', [MaintenanceController::class, 'printBusMaintenance'])
+		->name('transport.bus.maintenance.print');
+
 	// Delete a Bus Maintenance record
 	Route::get('/delete-bus-maintenance/{id}', [MaintenanceController::class, 'deleteBusMaintenance'])
 		->name('transport.bus.maintenance.delete');

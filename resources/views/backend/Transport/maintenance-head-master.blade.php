@@ -242,7 +242,7 @@
                                 </form> -->
                                 <br>
                                 <?php $a = "maintenanceheadmaster"."-".$maintenanc->id ; ?>
-                                <a class="btn btn-raised ripple btn-danger m-1" href="{{url('delete-driver-conductor-master').'/'.$a}}" onclick="confirmDelete1(event)">Delete</a>
+                                <a class="btn btn-raised ripple btn-danger m-1" href="{{url('deleteh-maintenance-head-master').'/'.$a}}" onclick="confirmDelete1(event)">Delete</a>
                             </td>
                             </tr>
                             <?php $i++; ?>
@@ -274,6 +274,7 @@
 <script>
      function confirmDelete1(event) {
         event.preventDefault(); // Prevents the default link navigation
+        var targetUrl = event.currentTarget ? event.currentTarget.href : event.target.href;
 
         Swal.fire({
             title: 'Are you sure?',
@@ -285,15 +286,16 @@
             confirmButtonText: 'Yes, delete it!',
             cancelButtonText: 'Cancel'
         }).then((result) => {
-            if (result.isConfirmed) {
+            if (result.isConfirmed && targetUrl) {
                 // If the user clicks on "Yes, delete it!", navigate to the delete URL
-                window.location.href = event.target.href;
+                window.location.href = targetUrl;
             }
         });
     }
 
     function confirmDelete2(event) {
         event.preventDefault(); // Prevents the default link navigation
+        var targetUrl = event.currentTarget ? event.currentTarget.href : event.target.href;
 
         Swal.fire({
             title: 'Are you sure?',
@@ -305,9 +307,9 @@
             confirmButtonText: 'Yes, delete it!',
             cancelButtonText: 'Cancel'
         }).then((result) => {
-            if (result.isConfirmed) {
+            if (result.isConfirmed && targetUrl) {
                 // If the user clicks on "Yes, delete it!", navigate to the delete URL
-                window.location.href = event.target.href;
+                window.location.href = targetUrl;
             }
         });
     }
@@ -315,9 +317,11 @@
 
 <script>
     document.addEventListener('DOMContentLoaded', function () {
-        var select = document.getElementById('maintenance_group_name');
-        for (var i = 0; i < select.options.length; i++) {
-            select.options[i].innerText = capitalizeFirstLetter(select.options[i].innerText);
+        var select = document.getElementById('maintenance_group_name1');
+        if (select && select.options) {
+            for (var i = 0; i < select.options.length; i++) {
+                select.options[i].innerText = capitalizeFirstLetter(select.options[i].innerText);
+            }
         }
     });
   
