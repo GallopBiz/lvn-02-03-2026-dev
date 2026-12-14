@@ -344,8 +344,7 @@
                             $due_date = $due_dateDate->format('d-m-Y');
                             }
                         @endphp
-                        @if($formattedDate->lte(Carbon::now()))
-                          @php
+                        @php
                               // school dont wwant to display discount and other details hack to fix it 
                               if(!empty($row['amount_dr_discount']) && $row['amount_dr_discount'] > 0){
                                 $row['amount_dr'] = $row['amount_dr_after_discount'];
@@ -363,11 +362,7 @@
                               $totalDiscount += $discount;
                               $totalCr += $cr;
                               $totalrefundable_dr += $refundable_dr;
-                              if($cr ==0 && $refundable_cr == 3000){
-                              $totalrefundable_cr=  $refundable_cr;
-                              }else{
-                                $totalCr += $refundable_cr;
-                              }
+                              $totalrefundable_cr += $refundable_cr;
                           @endphp
                           <tr>
                               <td>{{ $serial++ }}</td>
@@ -424,7 +419,6 @@
                                 @endif
                               </td>
                           </tr>
-                        @endif
                       @empty
                           <tr><td colspan="9">No fees data available.</td></tr>
                       @endforelse
@@ -451,7 +445,14 @@
                       <tr style="font-weight: bold; background-color: #e0f7fa;">
                           <td colspan="4" class="text-end" style="text-align:left !important;">Balance Due / Caution Money Outstanding</td>
                           <td colspan="6">
-                              Fee Due: ₹{{ number_format(abs($totalDr - $totalCr), 2) }}
+                              @php
+                                  $netFeeDue = $totalDr - $totalCr;
+                              @endphp
+                              @if($netFeeDue < 0)
+                                  Advance / Excess Credit: ₹{{ number_format(abs($netFeeDue), 2) }}
+                              @else
+                                  Fee Due: ₹{{ number_format($netFeeDue, 2) }}
+                              @endif
                               &nbsp;&nbsp;|&nbsp;&nbsp;
                               Caution Money Outstanding: ₹{{ number_format(max(0, $totalrefundable_cr - $totalrefundable_dr), 2) }}
                               @if($totalrefundable_dr > 0 && ($totalrefundable_cr - $totalrefundable_dr) <= 0)

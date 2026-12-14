@@ -11,6 +11,7 @@ use DataTables;
 use App\Http\Requests\StoreFileRequest;
 use PDF;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Schema;
 use Carbon\Carbon;
 use App\Services\PermissionService;
 
@@ -160,22 +161,16 @@ class FeesTypesMasterController extends Controller
         if ($request->isMethod('get') && !$request->has('student_id')) {
             return $this->student_ledger();
         }
-        $student_id = $request->student_id; 
+        $student_id = (int) $request->student_id;
 
-        $totalnextyear = DB::connection('dynamic')->table('totalnextyear')->where('scholar_no',$request->scholar_number)->get();
-        
-        $feesreceiptchallan_student_data = DB::connection('dynamic')->table('feesreceiptchallan')
-            ->select('str_json')
-            ->where('student_id', $student_id)
-            ->where(function($q) {
-                $q->whereNull('is_delete')->orWhere('is_delete', 0);
-            })
-            ->get();
+        $student_data = DB::connection('dynamic')->table('student_registration')->where('id', $student_id)->first();
 
-        if(!empty($feesreceiptchallan_student_data[0])){
-            $feesreceiptchallan_student_data_json = json_decode($feesreceiptchallan_student_data[0]->str_json);
-            // $name_formno = $feesreceiptchallan_student_data_json->name_formno;
+        if (!$student_data) {
+            return redirect()->back()->with('error', 'Student not found.');
         }
+
+        $scholarNo = $request->scholar_number ?: ($student_data->scholar_no ?? '');
+        $totalnextyear = $this->fetchStudentTotalNextYear($scholarNo);
 
         $challan_data = DB::connection('dynamic')->table('feesreceiptchallan')
             ->where('student_id', $student_id)
@@ -184,39 +179,9 @@ class FeesTypesMasterController extends Controller
             })
             ->get();
 
-        $student_data = DB::connection('dynamic')->table('student_registration')->where('id', $student_id)->first();
-
-        if (!$student_data) {
-            return redirect()->back()->with('error', 'Student not found.');
-        }
-
-        //$student_data_opening = DB::connection('dynamic')->table('opning_balance')->where('scholar_no', $student_data->scholar_no)->first();
         $data_student_name = DB::connection('dynamic')->table('student_registration')->select('student_name','id','scholar_no')->get();
-		
-		// Fetching the course fees structure based on student due chart or class structure
-		$course_fees_data = DB::connection('dynamic')->table('generate_duechartstatus')
-            ->where('student_id', $student_id)
-            ->get();
 
-        if ($course_fees_data->isEmpty()) {
-            $course_fees_data = DB::connection('dynamic')->table('course_fees_structure_master')
-                ->where('class_name', $student_data->class_name)
-                ->where('is_delete', 0)
-                ->get();
-        }
-        
-        $decoded_course_fees_data = [];
-		foreach ($course_fees_data as $course_data) {
-            $json_data = json_decode($course_data->json_str, true);
-            if (!empty($json_data[0]['json_str'])) {
-                $json_data_main = json_decode($json_data[0]['json_str'], true);
-                if (is_array($json_data_main)) {
-                    $decoded_course_fees_data[] = $json_data_main;
-                }
-            } elseif (is_array($json_data) && isset($json_data['fees_date'])) {
-                $decoded_course_fees_data[] = $json_data;
-            }
-		}
+        $decoded_course_fees_data = $this->fetchStudentCourseFeesData($student_id, $student_data);
 
         $mergedRowsNew = $this->mergeLedger($decoded_course_fees_data,$challan_data,$student_data,$totalnextyear);
         $total_tuition_fees = $mergedRowsNew['total_tuition_fees'];
@@ -224,22 +189,89 @@ class FeesTypesMasterController extends Controller
         return view('backend.FeesTypeMaster.ledgershow',compact('mergedRows','data_student_name','challan_data','student_data', 'student_id','totalnextyear', 'decoded_course_fees_data','total_tuition_fees' ));
     }
 
+    private function fetchStudentTotalNextYear(?string $scholarNo)
+    {
+        if (empty($scholarNo) || !Schema::connection('dynamic')->hasTable('totalnextyear')) {
+            return collect();
+        }
+
+        $query = DB::connection('dynamic')->table('totalnextyear')
+            ->where('scholar_no', $scholarNo);
+
+        if (Schema::connection('dynamic')->hasColumn('totalnextyear', 'is_delete')) {
+            $query->where(function ($q) {
+                $q->whereNull('is_delete')->orWhere('is_delete', 0);
+            });
+        }
+
+        return $query->get();
+    }
+
+    private function fetchStudentCourseFeesData(int $studentId, $studentData): array
+    {
+        $query = DB::connection('dynamic')->table('generate_duechartstatus')
+            ->where('student_id', $studentId);
+
+        if (Schema::connection('dynamic')->hasColumn('generate_duechartstatus', 'is_delete')) {
+            $query->where(function ($q) {
+                $q->whereNull('is_delete')->orWhere('is_delete', 0);
+            });
+        }
+
+        $courseFeesRows = $query->orderByDesc('id')->get();
+
+        // When multiple due charts exist (e.g. promoted class vs previous class), use the latest row for the student's current class
+        if ($courseFeesRows->count() > 1) {
+            $studentClass = trim((string) ($studentData->class_name ?? ''));
+            if ($studentClass !== '' && Schema::connection('dynamic')->hasColumn('generate_duechartstatus', 'class_name')) {
+                $classMatched = $courseFeesRows->filter(function ($row) use ($studentClass) {
+                    $rowClass = trim((string) ($row->class_name ?? ''));
+                    return strcasecmp($rowClass, $studentClass) === 0
+                        || ltrim($rowClass, '0') === ltrim($studentClass, '0');
+                })->values();
+
+                if ($classMatched->isNotEmpty()) {
+                    $courseFeesRows = $classMatched;
+                }
+            }
+
+            $courseFeesRows = collect([$courseFeesRows->first()]);
+        }
+
+        if ($courseFeesRows->isEmpty() && !empty($studentData->class_name)) {
+            $courseFeesRows = DB::connection('dynamic')->table('course_fees_structure_master')
+                ->where('class_name', $studentData->class_name)
+                ->where('is_delete', 0)
+                ->orderByDesc('id')
+                ->limit(1)
+                ->get();
+        }
+
+        $decoded = [];
+        foreach ($courseFeesRows as $courseData) {
+            $jsonData = json_decode($courseData->json_str ?? '', true);
+            if (!empty($jsonData[0]['json_str'])) {
+                $jsonDataMain = json_decode($jsonData[0]['json_str'], true);
+                if (is_array($jsonDataMain)) {
+                    $decoded[] = $jsonDataMain;
+                }
+            } elseif (is_array($jsonData) && isset($jsonData['fees_date'])) {
+                $decoded[] = $jsonData;
+            }
+        }
+
+        return $decoded;
+    }
+
     private function mergeLedger($decoded_course_fees_data,$challan_data,$student_data,$totalnextyear) {
         $groupedFees = [];
-        $oneTimeFeeHeads = ['ADMISSION FEES','CUATION MONEY', 'ALUMNI FEES'];
-        $oneTimeTotal = 0;
+        $oneTimeFeeHeads = ['ADMISSION FEES','CUATION MONEY', 'CAUTION MONEY', 'ALUMNI FEES'];
+        $oneTimeNonRefundableDr = 0;
         $oneTimeRemarks = [];
 
-        // get discount
-        // Step 1: Get exemption data
-        // hack is used to remove exempt logic, as now we are using 
-        // generateduechart so we can remove exempt code from here 
-        $exemption = DB::connection('dynamic')->table('student_fees_exempted')
-        ->where('scholar_no', '0000')
-        ->where('head_name', 'TUITION FEES')
-        ->first();
-
-        $exemptPercent = $exemption && $exemption->exempt_per ? floatval($exemption->exempt_per) : 0;
+        // Exemptions are already baked into generate_duechartstatus
+        $exemption = null;
+        $exemptPercent = 0;
 
         // Step 2: Prepare discount description if exemption is found
         $discountDescriptions = [];
@@ -292,8 +324,10 @@ class FeesTypesMasterController extends Controller
                     }
         
                     if (in_array($head, $oneTimeFeeHeads)) {
-                        $oneTimeTotal += $originalFee;
-                        $oneTimeRemarks[] = $remark;
+                        if (!str_contains($head, 'CAUTION') && !str_contains($head, 'CUATION')) {
+                            $oneTimeNonRefundableDr += $originalFee;
+                            $oneTimeRemarks[] = $remark;
+                        }
                     } else {
                         if (!isset($groupedFees[$date_key])) {
                             $groupedFees[$date_key] = [
@@ -317,42 +351,75 @@ class FeesTypesMasterController extends Controller
 
         $mergedRows = [];
         
-        // Add one-time fee at top
-        $json = json_decode($student_data->json_str, true);
+        // Add one-time / opening balance rows cleanly without duplicates
+        $json = json_decode($student_data->json_str ?? '', true);
         $batch = !empty($json['batch']) ? $json['batch'] : null;
-       
-        if ($oneTimeTotal > 0 && $batch=="2025_2026") {
+
+        if ($oneTimeNonRefundableDr > 0) {
             $mergedRows[] = [
                 'type' => 'dr',
                 'due_date' => '-',
                 'entry_date' => '01-04-2025',
-                'amount_dr' => $oneTimeTotal,
+                'amount_dr' => $oneTimeNonRefundableDr,
                 'amount_cr' => '',
                 'remarks' => implode(', ', array_unique($oneTimeRemarks)),
             ];
-            
-        }else{
+        }
+
+        if ($totalnextyear->isNotEmpty()) {
+            $tnyRefundable = 0.0;
+            $tnyNonRefundable = 0.0;
+            $tnyNonRefundableLabels = [];
+
+            foreach ($totalnextyear as $tnyRow) {
+                $tnyHead = strtoupper(trim((string) ($tnyRow->account_name ?? '')));
+                $tnyFee = floatval($tnyRow->fees ?? 0);
+                if (str_contains($tnyHead, 'CAUTION') || str_contains($tnyHead, 'CUATION')) {
+                    $tnyRefundable += $tnyFee;
+                } else {
+                    $tnyNonRefundable += $tnyFee;
+                    if ($tnyHead !== '') {
+                        $tnyNonRefundableLabels[] = $tnyHead;
+                    }
+                }
+            }
+
+            $tnyEntryDate = $totalnextyear->first()?->fees_date
+                ? \Carbon\Carbon::parse($totalnextyear->first()->fees_date)->format('d-m-Y')
+                : '01-04-2025';
+
+            // If non-refundable admission/alumni fees were paid via totalnextyear and not already in the due chart, add matching Dr row so they do not offset recurring tuition dues
+            if ($tnyNonRefundable > 0 && $oneTimeNonRefundableDr <= 0) {
+                $mergedRows[] = [
+                    'type' => 'dr',
+                    'due_date' => '-',
+                    'entry_date' => $tnyEntryDate,
+                    'amount_dr' => $tnyNonRefundable,
+                    'amount_cr' => '',
+                    'remarks' => 'Admission / One-Time Fees: ' . implode(', ', array_unique($tnyNonRefundableLabels)),
+                ];
+            }
+
+            $mergedRows[] = [
+                'type' => 'cr',
+                'due_date' => '-',
+                'entry_date' => $tnyEntryDate,
+                'amount_dr' => '',
+                'amount_cr' => $tnyNonRefundable > 0 ? $tnyNonRefundable : '',
+                'refundable_cr' => $tnyRefundable > 0 ? (string) $tnyRefundable : '',
+                'remarks' => 'Opening Balance',
+                'source' => 'totalnextyear',
+                'receipt_number' => $totalnextyear->first()?->receipt_number,
+            ];
+        } elseif ($oneTimeNonRefundableDr <= 0 && $batch !== '2025_2026') {
             $mergedRows[] = [
                 'type' => 'cr',
                 'due_date' => '-',
                 'entry_date' => '2025-04-01',
                 'amount_dr' => '',
                 'amount_cr' => '',
-                'refundable_cr' => "3000",
+                'refundable_cr' => '3000',
                 'remarks' => 'Opening Balance',
-            ];
-        }
-        if ($totalnextyear->isNotEmpty()) {
-            $mergedRows[] = [
-                'type' => 'cr',
-                'due_date' => '-',
-                'entry_date' => \Carbon\Carbon::parse($totalnextyear->first()?->fees_date)->format('d-m-Y'),
-                'amount_dr' => '',
-                'amount_cr' => $totalnextyear->sum('fees')-3000,
-                'refundable_cr' => "3000",
-                'remarks' => 'Opening Balance',//$totalnextyear->pluck('account_name')->unique()->implode(', '),
-                'source' => 'totalnextyear',
-                'receipt_number' => $totalnextyear->first()?->receipt_number,
             ];
         }
         
@@ -491,11 +558,19 @@ class FeesTypesMasterController extends Controller
             }
         }
         
-        // Sort merged array by entry_date (assume date in Y-m-d format)
+        // Sort merged array by entry_date (supporting both d-m-Y and Y-m-d)
         usort($mergedRows, function($a, $b) {
-            $dateA = \DateTime::createFromFormat('d-m-Y', $a['entry_date']);
-            $dateB = \DateTime::createFromFormat('d-m-Y', $b['entry_date']);
-            return $dateA <=> $dateB;
+            try {
+                $tsA = !empty($a['entry_date']) ? \Carbon\Carbon::parse($a['entry_date'])->timestamp : 0;
+            } catch (\Throwable $e) {
+                $tsA = 0;
+            }
+            try {
+                $tsB = !empty($b['entry_date']) ? \Carbon\Carbon::parse($b['entry_date'])->timestamp : 0;
+            } catch (\Throwable $e) {
+                $tsB = 0;
+            }
+            return $tsA <=> $tsB;
         });
         $mergedRowsNew['total_tuition_fees'] = $total_tuition_fees;
         $mergedRowsNew['mergedRows'] = $mergedRows;
@@ -684,14 +759,14 @@ class FeesTypesMasterController extends Controller
     }
     public function view_student_ledger($id)
     {
-        $student_id = $id;
+        $student_id = (int) $id;
         $student_data = DB::connection('dynamic')->table('student_registration')->where('id', $student_id)->first();
 
         if (!$student_data) {
             return redirect()->route('student_ledger')->with('error', 'Student ledger record not found.');
         }
 
-        $totalnextyear = DB::connection('dynamic')->table('totalnextyear')->where('scholar_no', $student_data->scholar_no)->get();
+        $totalnextyear = $this->fetchStudentTotalNextYear($student_data->scholar_no ?? '');
         $challan_data = DB::connection('dynamic')->table('feesreceiptchallan')
             ->where('student_id', $student_id)
             ->where(function($q) {
@@ -700,20 +775,7 @@ class FeesTypesMasterController extends Controller
             ->get();
         $data_student_name = DB::connection('dynamic')->table('student_registration')->select('student_name', 'id', 'scholar_no')->get();
 
-        $course_fees_data = DB::connection('dynamic')->table('generate_duechartstatus')
-            ->where('student_id', $student_id)
-            ->get();
-
-        $decoded_course_fees_data = [];
-        foreach ($course_fees_data as $course_data) {
-            $json_data = json_decode($course_data->json_str, true);
-            if (!empty($json_data[0]['json_str'])) {
-                $json_data_main = json_decode($json_data[0]['json_str'], true);
-                if (is_array($json_data_main)) {
-                    $decoded_course_fees_data[] = $json_data_main;
-                }
-            }
-        }
+        $decoded_course_fees_data = $this->fetchStudentCourseFeesData($student_id, $student_data);
 
         $mergedRowsNew = $this->mergeLedger($decoded_course_fees_data, $challan_data, $student_data, $totalnextyear);
         $total_tuition_fees = $mergedRowsNew['total_tuition_fees'];
