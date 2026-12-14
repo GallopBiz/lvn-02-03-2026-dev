@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Academic;
 
 use App\Academic\AcademicHelper;
+use App\Academic\Services\SubjectMaxMarksResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Academic\Exam;
 use App\Models\Academic\Marksheet;
@@ -731,7 +732,11 @@ class SeniorMarksheetController extends Controller
             $subjectMaxConfig = $this->getSeniorSubjectMaxMarks(
                 $subjectName,
                 $hyExam?->max_marks_theory,
-                $hyExam?->max_marks_practical
+                $hyExam?->max_marks_practical,
+                $hyExam?->id,
+                $classId,
+                $subjectId,
+                $class?->class_name
             );
             $hyTheoryMax = $subjectMaxConfig['theory'];
             $hyPracticalMax = $subjectMaxConfig['practical'];
@@ -739,7 +744,11 @@ class SeniorMarksheetController extends Controller
             $annualSubjectMaxConfig = $this->getSeniorSubjectMaxMarks(
                 $subjectName,
                 $annualExam?->max_marks_theory,
-                $annualExam?->max_marks_practical
+                $annualExam?->max_marks_practical,
+                $annualExam?->id,
+                $classId,
+                $subjectId,
+                $class?->class_name
             );
             $annualTheoryMax = $annualSubjectMaxConfig['theory'];
             $annualPracticalMax = $annualSubjectMaxConfig['practical'];
@@ -899,8 +908,25 @@ class SeniorMarksheetController extends Controller
         ];
     }
 
-    public function getSeniorSubjectMaxMarks(string $subjectName, ?int $examTheoryMax = null, ?int $examPracticalMax = null): array
-    {
+    public function getSeniorSubjectMaxMarks(
+        string $subjectName,
+        ?int $examTheoryMax = null,
+        ?int $examPracticalMax = null,
+        ?int $examId = null,
+        ?int $classId = null,
+        ?int $subjectId = null,
+        ?string $className = null
+    ): array {
+        if ($examId && $subjectId) {
+            $resolved = SubjectMaxMarksResolver::resolve($examId, $classId, $subjectId, null, null, $className);
+            if (!empty($resolved['has_subject_override'])) {
+                return [
+                    'theory' => (int) round((float) ($resolved['theory'] ?? 0)),
+                    'practical' => (int) round((float) ($resolved['practical'] ?? 0)),
+                ];
+            }
+        }
+
         if ($examTheoryMax !== null && $examPracticalMax !== null && ($examTheoryMax + $examPracticalMax) === 100) {
             return ['theory' => $examTheoryMax, 'practical' => $examPracticalMax];
         }

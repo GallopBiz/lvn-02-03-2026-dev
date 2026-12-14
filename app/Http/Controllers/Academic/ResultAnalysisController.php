@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Academic;
 
 use App\Academic\AcademicHelper;
+use App\Academic\Services\SubjectMaxMarksResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Academic\Exam;
 use App\Models\Classes;
@@ -517,7 +518,7 @@ class ResultAnalysisController extends Controller
             $subjectScores = [];
 
             foreach ($subjectColumns as $colKey => $colDef) {
-                $subScore = $this->extractStudentSubjectScore($studentId, $colKey, $colDef, $marks, $combData, $activeExam);
+                $subScore = $this->extractStudentSubjectScore($studentId, $colKey, $colDef, $marks, $combData, $activeExam, (int) $class->id, $class->class_name ?? null);
                 $subjectScores[$colKey] = $subScore;
 
                 if ($subScore['appeared']) {
@@ -880,15 +881,33 @@ class ResultAnalysisController extends Controller
         return $columns;
     }
 
-    private function extractStudentSubjectScore(int $studentId, string $colKey, array $colDef, Collection $marks, ?array $combData, ?Exam $exam): array
+    private function extractStudentSubjectScore(int $studentId, string $colKey, array $colDef, Collection $marks, ?array $combData, ?Exam $exam, ?int $classId = null, ?string $className = null): array
     {
-        $maxMarks = 100.0;
-        if ($exam && !empty($exam->max_marks_theory)) {
-            $thMax = (float) $exam->max_marks_theory;
-            $prMax = !empty($exam->max_marks_practical) ? (float) $exam->max_marks_practical : 0.0;
-            $maxMarks = $thMax + $prMax;
-            if ($maxMarks <= 0) $maxMarks = 100.0;
-        }
+        $resolveSubjectMax = function ($matchedMark = null) use ($exam, $colDef, $classId, $className): float {
+            $examId = (int) ($matchedMark->exam_id ?? $exam?->id ?? 0);
+            $subjectId = (int) ($matchedMark->subject_id ?? $colDef['subject_id'] ?? 0);
+            $entryClassId = $matchedMark?->class_id ? (int) $matchedMark->class_id : $classId;
+
+            if ($examId > 0 && $subjectId > 0) {
+                $resolved = SubjectMaxMarksResolver::resolve($examId, $entryClassId, $subjectId, null, $exam, $className);
+                if ((float) ($resolved['max_marks'] ?? 0) > 0) {
+                    return (float) $resolved['max_marks'];
+                }
+            }
+
+            if ($exam && !empty($exam->max_marks_theory)) {
+                $thMax = (float) $exam->max_marks_theory;
+                $prMax = !empty($exam->max_marks_practical) ? (float) $exam->max_marks_practical : 0.0;
+                $sum = $thMax + $prMax;
+                if ($sum > 0) {
+                    return $sum;
+                }
+            }
+
+            return 100.0;
+        };
+
+        $maxMarks = $resolveSubjectMax();
 
         if ($colDef['type'] === 'core') {
             // Find mark matching the pattern
@@ -950,6 +969,7 @@ class ResultAnalysisController extends Controller
                 ];
             }
 
+            $maxMarks = $resolveSubjectMax($matchedMark);
             $isAbsent = !empty($matchedMark->is_absent);
             $val = $matchedMark->total_marks ?? ($matchedMark->mark_theory ?? null);
             $obtained = is_numeric($val) ? (float) $val : 0.0;
@@ -999,6 +1019,7 @@ class ResultAnalysisController extends Controller
                 ];
             }
 
+            $maxMarks = $resolveSubjectMax($matchedMark);
             $isAbsent = !empty($matchedMark->is_absent);
             $val = $matchedMark->total_marks ?? ($matchedMark->mark_theory ?? null);
             $obtained = is_numeric($val) ? (float) $val : 0.0;

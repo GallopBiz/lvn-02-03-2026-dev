@@ -12,6 +12,7 @@ use App\Models\CommanModel;
 use Illuminate\Http\Request;
 use App\Models\TeacherSubject;
 use App\Models\ExamSubjectMark;
+use App\Academic\Services\SubjectMaxMarksResolver;
 use App\Models\InternalAssessmentMaster;
 use App\Models\SubjectCombination;
 use App\Http\Controllers\Controller;
@@ -54,7 +55,8 @@ class MarksController extends Controller
         $isStaffMarksUser = $this->isStaffMarksUser();
         $internalAssessments = $this->activeInternalAssessments();
         $gradeRanges = $this->activeGradeRanges();
-        return view('backend.AcademicsModules.marks', compact('classlist','stream','teacherlist','examslist','subjectlist', 'isStaffMarksUser', 'staffEmployeeId', 'internalAssessments', 'gradeRanges'));
+        $subjectMaxMarksMap = SubjectMaxMarksResolver::buildLookupMap();
+        return view('backend.AcademicsModules.marks', compact('classlist','stream','teacherlist','examslist','subjectlist', 'isStaffMarksUser', 'staffEmployeeId', 'internalAssessments', 'gradeRanges', 'subjectMaxMarksMap'));
     }
 
 
@@ -87,6 +89,8 @@ class MarksController extends Controller
             $this->applyGradesToRequest($request);
         }
 
+        $submittedMax = $this->extractSubmittedMaxMarks($request, $isNonAcademic);
+
         $data = [
             "teacher_id" => $teacherId,
             "class_id" => $request->class_name,
@@ -96,6 +100,18 @@ class MarksController extends Controller
             "Stream_id" => $request->stream_id ?? null,
 
         ];
+        if ($submittedMax['has_values']) {
+            $caps = SubjectMaxMarksResolver::schemaCapabilities();
+            if ($caps['entry_theory']) {
+                $data['max_marks_theory'] = $submittedMax['theory'];
+            }
+            if ($caps['entry_practical']) {
+                $data['max_marks_practical'] = $submittedMax['practical'];
+            }
+            if ($caps['entry_max']) {
+                $data['max_marks'] = $submittedMax['max_marks'];
+            }
+        }
 
         $matchingEntries = $this->sameMarksEntryQuery($teacherId, $request->class_name, $request->section_name, $request->exam_name, $request->subject_name)
             ->orderBy('id')
@@ -115,6 +131,17 @@ class MarksController extends Controller
         }
         $id = $mark->id;
 
+        if ($submittedMax['has_values']) {
+            SubjectMaxMarksResolver::sync(
+                (int) $request->exam_name,
+                (int) $request->class_name,
+                (int) $request->subject_name,
+                $submittedMax['theory'],
+                $submittedMax['practical'],
+                $submittedMax['max_marks']
+            );
+        }
+
         $marksdata = $request->students;
 
         $this->saveStudentMarks($id, $marksdata);
@@ -123,6 +150,11 @@ class MarksController extends Controller
             "marks_id" => $id,
             "mode" => $mark->wasRecentlyCreated ? "created" : "updated",
             "redirect_url" => url($this->marksRoutePrefix() . 'view-marks/' . $id),
+            "subject_max_marks" => $submittedMax['has_values'] ? [
+                'max_marks_theory' => $submittedMax['theory'],
+                'max_marks_practical' => $submittedMax['practical'],
+                'max_marks' => $submittedMax['max_marks'],
+            ] : null,
         ];
         return response()->json($response);
 
@@ -351,20 +383,42 @@ class MarksController extends Controller
 
         $rollMap = $this->studentRollMap($className, $sectionName, $stream_master->exam_id ?? null);
         $exam = DB::connection('dynamic')->table('academic_exam')->where('id', $stream_master->exam_id)->first();
-        $examTheory = (float) ($exam->max_marks_theory ?? 0);
-        $examPractical = (float) ($exam->max_marks_practical ?? 0);
+        $resolvedSubjectConfig = SubjectMaxMarksResolver::resolve(
+            (int) ($stream_master->exam_id ?? 0),
+            (int) ($stream_master->class_id ?? 0),
+            (int) ($stream_master->subject_id ?? 0),
+            $stream_master,
+            $exam,
+            $className
+        );
+        $examTheory = (float) ($resolvedSubjectConfig['theory'] ?? 0);
+        $examPractical = (float) ($resolvedSubjectConfig['practical'] ?? 0);
         $hasIa = $savedMarks->contains(function ($row) {
-            if (!empty($row->internal_assessment_marks)) {
-                $decoded = is_string($row->internal_assessment_marks) ? json_decode($row->internal_assessment_marks, true) : $row->internal_assessment_marks;
-                return !empty($decoded);
+            if (empty($row->internal_assessment_marks)) {
+                return false;
+            }
+            $decoded = is_string($row->internal_assessment_marks) ? json_decode($row->internal_assessment_marks, true) : $row->internal_assessment_marks;
+            if (!is_array($decoded)) {
+                return trim((string) $row->internal_assessment_marks) !== '';
+            }
+            foreach ($decoded as $val) {
+                if ($val !== null && $val !== '') {
+                    return true;
+                }
             }
             return false;
         });
 
-        if ($hasIa || $examTheory == 80) {
+        $configuredMax = (float) ($resolvedSubjectConfig['max_marks'] ?? 0);
+        $sumMax = $examTheory + $examPractical;
+        if ($hasIa) {
             $examMaxMarks = 100.0;
+        } elseif ($sumMax > 0) {
+            $examMaxMarks = $sumMax;
+        } elseif ($configuredMax > 0) {
+            $examMaxMarks = $configuredMax;
         } else {
-            $examMaxMarks = $examTheory + $examPractical;
+            $examMaxMarks = 0.0;
         }
         if ($examMaxMarks <= 0) {
             $examMaxMarks = 100.0;
@@ -442,7 +496,8 @@ class MarksController extends Controller
         $isStaffMarksUser = $this->isStaffMarksUser();
         $internalAssessments = $this->activeInternalAssessments();
         $gradeRanges = $this->activeGradeRanges();
-        return view('backend.AcademicsModules.marks', compact('marksData', 'classlist','stream_master','stream','teacherlist','examslist','subjectlist', 'isStaffMarksUser', 'staffEmployeeId', 'internalAssessments', 'gradeRanges', 'isNonAcademic'));
+        $subjectMaxMarksMap = SubjectMaxMarksResolver::buildLookupMap();
+        return view('backend.AcademicsModules.marks', compact('marksData', 'classlist','stream_master','stream','teacherlist','examslist','subjectlist', 'isStaffMarksUser', 'staffEmployeeId', 'internalAssessments', 'gradeRanges', 'isNonAcademic', 'subjectMaxMarksMap', 'resolvedSubjectConfig'));
     }
 
     public function store(Request $request){
@@ -483,6 +538,8 @@ class MarksController extends Controller
             $this->applyGradesToRequest($request);
         }
 
+        $submittedMax = $this->extractSubmittedMaxMarks($request, $isNonAcademic);
+
         $mainData = [
             "teacher_id" => $teacherId,
             "class_id" => $request->class_name,
@@ -491,12 +548,42 @@ class MarksController extends Controller
             "subject_id" => $request->subject_name,
             "Stream_id" => $request->stream_id ?? null,
         ];
+        if ($submittedMax['has_values']) {
+            $caps = SubjectMaxMarksResolver::schemaCapabilities();
+            if ($caps['entry_theory']) {
+                $mainData['max_marks_theory'] = $submittedMax['theory'];
+            }
+            if ($caps['entry_practical']) {
+                $mainData['max_marks_practical'] = $submittedMax['practical'];
+            }
+            if ($caps['entry_max']) {
+                $mainData['max_marks'] = $submittedMax['max_marks'];
+            }
+        }
     
         Marks::where('id', $marksId)->update($mainData);
+
+        if ($submittedMax['has_values']) {
+            SubjectMaxMarksResolver::sync(
+                (int) $request->exam_name,
+                (int) $request->class_name,
+                (int) $request->subject_name,
+                $submittedMax['theory'],
+                $submittedMax['practical'],
+                $submittedMax['max_marks']
+            );
+        }
     
         $this->saveStudentMarks($marksId, $request->students);
     
-        return response()->json(["status" => "success"]);
+        return response()->json([
+            "status" => "success",
+            "subject_max_marks" => $submittedMax['has_values'] ? [
+                'max_marks_theory' => $submittedMax['theory'],
+                'max_marks_practical' => $submittedMax['practical'],
+                'max_marks' => $submittedMax['max_marks'],
+            ] : null,
+        ]);
     }
 
     public function marks_delete($id)
@@ -936,8 +1023,19 @@ class MarksController extends Controller
         $studentmarks_total_sum_max = [];
         $student_grade = [];
 
+        $resolvedMaxCache = [];
         foreach($studentmarkss as $key => $student){
-            $maxM = $student->max_marks > 0 ? $student->max_marks : 100;
+            $cacheKey = (int) ($student->exam_id ?? 0) . '_' . (int) ($student->class_id ?? 0) . '_' . (int) ($student->subject_id ?? 0);
+            if (!array_key_exists($cacheKey, $resolvedMaxCache)) {
+                $resolvedMaxCache[$cacheKey] = SubjectMaxMarksResolver::resolve(
+                    (int) ($student->exam_id ?? 0),
+                    (int) ($student->class_id ?? 0),
+                    (int) ($student->subject_id ?? 0),
+                    $student
+                );
+            }
+            $resolvedMax = (float) ($resolvedMaxCache[$cacheKey]['max_marks'] ?? 0);
+            $maxM = $resolvedMax > 0 ? $resolvedMax : ($student->max_marks > 0 ? $student->max_marks : 100);
             $subject[$student->subject_name] = $maxM;
             $studentmarks[$student->student_name][$student->subject_name] = $student->total_marks;
             $studentmarks_grade[$student->student_name][$student->subject_name] = $student->grade;
@@ -1164,18 +1262,17 @@ class MarksController extends Controller
             return null;
         }
 
-        $subjectMark = ExamSubjectMark::where('exam_id', $request->exam_name)
-            ->where('subject_id', $request->subject_name)
-            ->first();
+        $resolvedSubject = SubjectMaxMarksResolver::resolve(
+            (int) $request->exam_name,
+            $request->filled('class_name') ? (int) $request->class_name : null,
+            (int) $request->subject_name
+        );
 
-        if ($maxMarks === null && !$subjectMark) {
-            $examMax = DB::connection('dynamic')->table('academic_exam')->where('id', $request->exam_name)->first();
-            $maxMarks = (int) (($examMax->max_marks_theory ?? 0) + ($examMax->max_marks_practical ?? 0));
+        if ($maxMarks === null) {
+            $maxMarks = (float) ($resolvedSubject['max_marks'] ?? 0);
             if ($maxMarks <= 0) {
                 return null;
             }
-        } elseif ($maxMarks === null) {
-            $maxMarks = (int) $subjectMark->max_marks;
         }
 
         foreach ($request->students as $student) {
@@ -1247,6 +1344,32 @@ class MarksController extends Controller
         $request->merge(['students' => $students]);
     }
 
+    private function extractSubmittedMaxMarks(Request $request, bool $isNonAcademic): array
+    {
+        if ($isNonAcademic) {
+            return ['has_values' => false, 'theory' => null, 'practical' => null, 'max_marks' => null];
+        }
+
+        $hasTheory = $request->has('max_marks_theory') && $request->max_marks_theory !== '' && $request->max_marks_theory !== null;
+        $hasPractical = $request->has('max_marks_practical') && $request->max_marks_practical !== '' && $request->max_marks_practical !== null;
+        $hasTotal = $request->has('max_marks') && $request->max_marks !== '' && $request->max_marks !== null && (float) $request->max_marks > 0;
+
+        if (!$hasTheory && !$hasPractical && !$hasTotal) {
+            return ['has_values' => false, 'theory' => null, 'practical' => null, 'max_marks' => null];
+        }
+
+        $theory = $hasTheory ? max(0.0, (float) $request->max_marks_theory) : 0.0;
+        $practical = $hasPractical ? max(0.0, (float) $request->max_marks_practical) : 0.0;
+        $maxMarks = $hasTotal ? max(0.0, (float) $request->max_marks) : ($theory + $practical);
+
+        return [
+            'has_values' => true,
+            'theory' => $theory,
+            'practical' => $practical,
+            'max_marks' => $maxMarks,
+        ];
+    }
+
     private function applyGradesToRequest(Request $request): void
     {
         $exam = null;
@@ -1255,19 +1378,49 @@ class MarksController extends Controller
         }
 
         $hasIa = collect($request->students ?? [])->contains(function ($s) {
-            if (empty($s['internal_assessment_marks'])) return false;
-            $ia = is_string($s['internal_assessment_marks']) ? json_decode($s['internal_assessment_marks'], true) : $s['internal_assessment_marks'];
-            return !empty($ia);
+            $ia = $s['internal_assessments'] ?? null;
+            if (empty($ia) && !empty($s['internal_assessment_marks'])) {
+                $ia = is_string($s['internal_assessment_marks']) ? json_decode($s['internal_assessment_marks'], true) : $s['internal_assessment_marks'];
+            }
+            if (!is_array($ia) || empty($ia)) {
+                return false;
+            }
+            foreach ($ia as $val) {
+                if ($val !== null && $val !== '') {
+                    return true;
+                }
+            }
+            return false;
         });
 
-        $examTheory = (float) ($exam->max_marks_theory ?? $request->max_marks_theory ?? 0);
-        $examPractical = (float) ($exam->max_marks_practical ?? $request->max_marks_practical ?? 0);
+        $resolvedSubject = SubjectMaxMarksResolver::resolve(
+            (int) ($request->exam_name ?? 0),
+            $request->filled('class_name') ? (int) $request->class_name : null,
+            (int) ($request->subject_name ?? 0),
+            null,
+            $exam
+        );
 
-        if ($hasIa || $examTheory == 80 || $request->boolean('internal_assessment_toggle') || $request->filled('internal_assessment_toggle')) {
+        $examTheory = $request->filled('max_marks_theory')
+            ? (float) $request->max_marks_theory
+            : (float) ($resolvedSubject['theory'] ?? 0);
+        $examPractical = $request->filled('max_marks_practical')
+            ? (float) $request->max_marks_practical
+            : (float) ($resolvedSubject['practical'] ?? 0);
+
+        $requestedTotal = ($request->filled('max_marks') && (float) $request->max_marks > 0)
+            ? (float) $request->max_marks
+            : 0.0;
+
+        if ($hasIa || $request->boolean('internal_assessment_toggle') || $request->filled('internal_assessment_toggle')) {
             $maxMarks = 100.0;
+        } elseif ($requestedTotal > 0) {
+            $maxMarks = $requestedTotal;
         } else {
-            $maxMarks = (float) ($request->max_marks ?? 0);
-            if ($maxMarks <= 0) {
+            $resolvedTotal = (float) ($resolvedSubject['max_marks'] ?? 0);
+            if ($resolvedTotal > 0) {
+                $maxMarks = $resolvedTotal;
+            } else {
                 $maxMarks = $examTheory + $examPractical;
             }
         }

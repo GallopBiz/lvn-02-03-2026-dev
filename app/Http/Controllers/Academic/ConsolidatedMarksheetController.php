@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Academic;
 
+use App\Academic\Services\SubjectMaxMarksResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Academic\Exam;
 use App\Models\Classes;
@@ -802,6 +803,26 @@ class ConsolidatedMarksheetController extends Controller
 
         // Converted Marks = (Obtained PT Marks ÷ 40) × 5, rounded off to nearest whole number
         $converted = ($obtained / 40.0) * 5.0;
+        $max = 40.0;
+        if ($ptExam) {
+            $resolvedPt = SubjectMaxMarksResolver::resolve(
+                (int) ($ptExam->id ?? ($ptMark->exam_id ?? 0)),
+                $ptMark?->class_id ? (int) $ptMark->class_id : null,
+                (int) ($ptMark->subject_id ?? ($termMark->subject_id ?? 0)),
+                null,
+                $ptExam
+            );
+            $theoryMax = (float) ($resolvedPt['theory'] ?? $ptExam->max_marks_theory ?? 0);
+            $totalMax = (float) ($resolvedPt['max_marks'] ?? $ptExam->max_marks ?? 0);
+            if ($theoryMax > 0) {
+                $max = $theoryMax;
+            } elseif ($totalMax > 0) {
+                $max = $totalMax;
+            }
+        }
+
+        // Converted Marks = (Obtained PT Marks ÷ Max) × 5, rounded off to nearest whole number
+        $converted = ($obtained / $max) * 5.0;
 
         return (float) round(min(5.0, max(0.0, $converted)), 0, PHP_ROUND_HALF_UP);
     }

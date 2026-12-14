@@ -14,9 +14,12 @@ class ExamSubjectMark extends Model
 
     protected $fillable = [
         'exam_id',
+        'class_id',
         'subject_id',
         'min_marks',
         'max_marks',
+        'max_marks_theory',
+        'max_marks_practical',
     ];
 
     public function exam()

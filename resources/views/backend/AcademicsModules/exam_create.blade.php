@@ -127,14 +127,6 @@
                     @endforelse
                 </div>
                 <div class="form-group mt-2">
-                    <label>Max Marks (Theory)</label>
-                    <input type="number" class="form-control" name="max_marks_theory">
-                </div>
-                <div class="form-group mt-2">
-                    <label>Max Marks (Practical)</label>
-                    <input type="number" class="form-control" name="max_marks_practical">
-                </div>
-                <div class="form-group mt-2">
                     <label>Fail %</label>
                     <input type="number" class="form-control" name="fail_percent" step="0.01">
                 </div>

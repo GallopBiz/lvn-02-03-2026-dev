@@ -2,7 +2,20 @@
 @section('main-container')
 @php
     $iaEnabled = !empty($stream_master) && !empty($marksData) && $marksData->contains(function ($marks) {
-        return !empty($marks->internal_assessment_marks);
+        $raw = $marks->internal_assessment_marks ?? null;
+        if (empty($raw)) {
+            return false;
+        }
+        $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
+        if (!is_array($decoded)) {
+            return trim((string) $raw) !== '';
+        }
+        foreach ($decoded as $val) {
+            if ($val !== null && $val !== '') {
+                return true;
+            }
+        }
+        return false;
     });
     $practicalEnabled = !empty($stream_master) && !empty($marksData) && $marksData->contains(function ($marks) {
         return (float) ($marks->mark_practical ?? 0) > 0 || !empty($marks->is_absent_pr);
@@ -629,8 +642,78 @@
     const isCurrentMarksEntryLocked = @json(!empty($stream_master->is_locked));
     const hasSavedPracticalMarks = @json($practicalEnabled);
     const gradeRanges = @json($gradeRanges ?? []);
+    const subjectMaxMarksMap = @json($subjectMaxMarksMap ?? []);
+    const entrySubjectMaxConfig = @json($resolvedSubjectConfig ?? null);
+    const isEditMarksMode = @json(!empty($stream_master));
+    let hasDirtySubjectMaxMarks = false;
+
+    function resolveSubjectMaxConfig(examId, classId, subjectId) {
+        if (isEditMarksMode && entrySubjectMaxConfig && entrySubjectMaxConfig.has_subject_override
+            && String(examId || '') === @json((string) ($stream_master->exam_id ?? ''))
+            && (!classId || String(classId) === @json((string) ($stream_master->class_id ?? '')))
+            && (!subjectId || String(subjectId) === @json((string) ($stream_master->subject_id ?? '')))) {
+            return entrySubjectMaxConfig;
+        }
+
+        const eId = String(examId || '');
+        const cId = String(classId || '');
+        const sId = String(subjectId || '');
+
+        if (eId && cId && sId && subjectMaxMarksMap[`${eId}_${cId}_${sId}`]) {
+            const sub = subjectMaxMarksMap[`${eId}_${cId}_${sId}`];
+            return {
+                theory: Number(sub.max_marks_theory || 0),
+                practical: Number(sub.max_marks_practical || 0),
+                max_marks: Number(sub.max_marks || 0),
+                has_subject_override: true
+            };
+        }
+
+        if (eId && sId && subjectMaxMarksMap[`${eId}_${sId}`]) {
+            const sub = subjectMaxMarksMap[`${eId}_${sId}`];
+            return {
+                theory: Number(sub.max_marks_theory || 0),
+                practical: Number(sub.max_marks_practical || 0),
+                max_marks: Number(sub.max_marks || 0),
+                has_subject_override: true
+            };
+        }
+
+        const exam = allExams.find(item => String(item.id) === eId);
+        if (!exam) {
+            return null;
+        }
+
+        return {
+            theory: Number(exam.max_marks_theory || 0),
+            practical: Number(exam.max_marks_practical || 0),
+            max_marks: Number(exam.max_marks_theory || 0) + Number(exam.max_marks_practical || 0),
+            has_subject_override: false
+        };
+    }
+
+    function updateSubjectMaxMarksCache(examId, classId, subjectId, maxMarksObj) {
+        if (!examId || !subjectId || !maxMarksObj) return;
+        const payload = {
+            max_marks_theory: Number(maxMarksObj.max_marks_theory || 0),
+            max_marks_practical: Number(maxMarksObj.max_marks_practical || 0),
+            max_marks: Number(maxMarksObj.max_marks || 0)
+        };
+        if (classId) {
+            subjectMaxMarksMap[`${examId}_${classId}_${subjectId}`] = payload;
+        }
+        if (entrySubjectMaxConfig
+            && String(examId) === @json((string) ($stream_master->exam_id ?? ''))
+            && String(subjectId) === @json((string) ($stream_master->subject_id ?? ''))) {
+            entrySubjectMaxConfig.theory = payload.max_marks_theory;
+            entrySubjectMaxConfig.practical = payload.max_marks_practical;
+            entrySubjectMaxConfig.max_marks = payload.max_marks;
+            entrySubjectMaxConfig.has_subject_override = true;
+        }
+    }
 
     function resetExamMaxMarks() {
+        hasDirtySubjectMaxMarks = false;
         $('#max_marks_theory').val('');
         $('#max_marks_practical').val('');
         $('#max_marks').val('');
@@ -639,20 +722,27 @@
 
     function setExamMaxMarks(examId) {
         const exam = allExams.find(item => String(item.id) === String(examId));
-        if (!exam) {
+        const classId = $('#class_name').val();
+        const subjectId = $('#subject_name').val();
+        const resolved = resolveSubjectMaxConfig(examId, classId, subjectId);
+
+        if (!resolved && !exam) {
             resetExamMaxMarks();
             return;
         }
 
-        const theory = Number(exam.max_marks_theory || 0);
-        const practical = Number(exam.max_marks_practical || 0);
+        hasDirtySubjectMaxMarks = false;
+        const theory = Number(resolved?.theory ?? exam?.max_marks_theory ?? 0);
+        const practical = Number(resolved?.practical ?? exam?.max_marks_practical ?? 0);
         let total = theory + practical;
-        if (isInternalAssessmentEnabled() || theory === 80) {
+        if (isInternalAssessmentEnabled()) {
             total = 100;
+        } else if (total <= 0 && resolved?.has_subject_override && Number(resolved.max_marks || 0) > 0) {
+            total = Number(resolved.max_marks);
         }
 
-        $('#max_marks_theory').val(theory || '');
-        $('#max_marks_practical').val(practical || '');
+        $('#max_marks_theory').val((theory > 0 || resolved?.has_subject_override) ? theory : '');
+        $('#max_marks_practical').val((practical > 0 || resolved?.has_subject_override) ? practical : '');
         $('#max_marks').val(total || '');
         $('#practical_marks_toggle').prop('checked', practical > 0 || hasSavedPracticalMarks);
         togglePracticalColumns();
@@ -663,7 +753,9 @@
             $('.total_marks').removeAttr('data-max');
         }
 
-        applyExamLockState(exam);
+        if (exam) {
+            applyExamLockState(exam);
+        }
 
         $('.student-row').each(function () {
             recalculateStudentTotal($(this));
@@ -672,9 +764,9 @@
 
     function refreshTotalMaxMarks() {
         const theory = Number($('#max_marks_theory').val() || 0);
-        const practical = Number($('#max_marks_practical').val() || 0);
+        const practical = isPracticalEnabled() ? Number($('#max_marks_practical').val() || 0) : 0;
         let total = theory + practical;
-        if (isInternalAssessmentEnabled() || theory === 80) {
+        if (isInternalAssessmentEnabled()) {
             total = 100;
         }
 
@@ -1811,7 +1903,9 @@
 
                     $("#studentdatatable").html(rows);
                     if (!isNonAcad) {
-                        setExamMaxMarks($("#exam_name").val());
+                        if (!hasDirtySubjectMaxMarks) {
+                            setExamMaxMarks($("#exam_name").val());
+                        }
                         toggleInternalAssessmentColumns();
                         togglePracticalColumns();
                         $('.student-row').each(function () {
@@ -1924,12 +2018,22 @@
             });
         @endif
         $('#max_marks_theory, #max_marks_practical').on('input', function() {
+            hasDirtySubjectMaxMarks = true;
+            if ($(this).attr('id') === 'max_marks_practical') {
+                const practicalVal = Number($(this).val() || 0);
+                const shouldShowPractical = practicalVal > 0;
+                if ($('#practical_marks_toggle').is(':checked') !== shouldShowPractical) {
+                    $('#practical_marks_toggle').prop('checked', shouldShowPractical);
+                    togglePracticalColumns();
+                }
+            }
             refreshTotalMaxMarks();
             $('.student-row').each(function () {
                 recalculateStudentTotal($(this));
             });
         });
         $('#max_marks').on('input', function() {
+            hasDirtySubjectMaxMarks = true;
             const total = Number($(this).val() || 0);
             if (total > 0) {
                 $('.total_marks').attr('data-max', total);
@@ -1948,7 +2052,17 @@
         });
 
         $('#internal_assessment_toggle').on('change', toggleInternalAssessmentColumns);
-        $('#practical_marks_toggle').on('change', togglePracticalColumns);
+        $('#practical_marks_toggle').on('change', function () {
+            if (!isPracticalEnabled() && Number($('#max_marks_practical').val() || 0) > 0) {
+                hasDirtySubjectMaxMarks = true;
+                $('#max_marks_practical').val(0);
+            }
+            togglePracticalColumns();
+            refreshTotalMaxMarks();
+            $('.student-row').each(function () {
+                recalculateStudentTotal($(this));
+            });
+        });
         toggleInternalAssessmentColumns();
         togglePracticalColumns();
         $('#studentdatatable .student-row').each(function () {
@@ -2126,8 +2240,8 @@
             exam_name: $("#exam_name").val(),
             subject_name: $("#subject_name").val(),
             max_marks_theory: isNonAcad ? 0 : $("#max_marks_theory").val(),
-            max_marks_practical: isNonAcad ? 0 : $("#max_marks_practical").val(),
-            max_marks: isNonAcad ? 0 : ($("#max_marks").val() || (Number($("#max_marks_theory").val() || 0) + Number($("#max_marks_practical").val() || 0))),
+            max_marks_practical: (isNonAcad || !isPracticalEnabled()) ? 0 : $("#max_marks_practical").val(),
+            max_marks: isNonAcad ? 0 : ($("#max_marks").val() || (Number($("#max_marks_theory").val() || 0) + ((isPracticalEnabled() ? Number($("#max_marks_practical").val() || 0) : 0)))),
             students: studentData
         };
         $.ajax({
@@ -2147,6 +2261,10 @@
             }
             , success: function(response) {
                 if (response.status === "success") {
+                    hasDirtySubjectMaxMarks = false;
+                    if (response.subject_max_marks) {
+                        updateSubjectMaxMarksCache(postData.exam_name, postData.class_name, postData.subject_name, response.subject_max_marks);
+                    }
                     toastr.success("Marks saved successfully.", "Success");
                     if (response.marks_id) {
                         $('#marks_id').val(response.marks_id);
@@ -2222,8 +2340,8 @@
             exam_name: $("#exam_name").val() || "{{ !empty($stream_master) ? $stream_master->exam_id : '' }}",
             subject_name: $("#subject_name").val() || "{{ !empty($stream_master) ? $stream_master->subject_id : '' }}",
             max_marks_theory: isNonAcad ? 0 : $("#max_marks_theory").val(),
-            max_marks_practical: isNonAcad ? 0 : $("#max_marks_practical").val(),
-            max_marks: isNonAcad ? 0 : ($("#max_marks").val() || (Number($("#max_marks_theory").val() || 0) + Number($("#max_marks_practical").val() || 0))),
+            max_marks_practical: (isNonAcad || !isPracticalEnabled()) ? 0 : $("#max_marks_practical").val(),
+            max_marks: isNonAcad ? 0 : ($("#max_marks").val() || (Number($("#max_marks_theory").val() || 0) + ((isPracticalEnabled() ? Number($("#max_marks_practical").val() || 0) : 0)))),
             students: studentData
         };
         $.ajax({
@@ -2243,6 +2361,10 @@
             }
             , success: function(response) {
                 if (response.status === "success") {
+                    hasDirtySubjectMaxMarks = false;
+                    if (response.subject_max_marks) {
+                        updateSubjectMaxMarksCache(postData.exam_name, postData.class_name, postData.subject_name, response.subject_max_marks);
+                    }
                     toastr.success("Marks updated successfully.", "Success");
                     if (isStaffMarksUser && !isCurrentMarksEntryLocked) {
                         $('#lock_marks_btn').removeClass('d-none');

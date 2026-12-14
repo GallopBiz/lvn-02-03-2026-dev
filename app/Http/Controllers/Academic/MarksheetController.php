@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Academic;
 
 use App\Academic\AcademicHelper;
+use App\Academic\Services\SubjectMaxMarksResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Academic\Exam;
 use App\Models\Academic\Marksheet;
@@ -2239,8 +2240,15 @@ class MarksheetController extends Controller
 
         $max = 40.0;
         if ($ptExam) {
-            $theoryMax = (float) ($ptExam->max_marks_theory ?? 0);
-            $totalMax = (float) ($ptExam->max_marks ?? 0);
+            $resolvedPt = SubjectMaxMarksResolver::resolve(
+                (int) ($ptExam->id ?? ($ptMark->exam_id ?? 0)),
+                $ptMark?->class_id ? (int) $ptMark->class_id : null,
+                (int) ($ptMark->subject_id ?? ($termMark->subject_id ?? 0)),
+                null,
+                $ptExam
+            );
+            $theoryMax = (float) ($resolvedPt['theory'] ?? $ptExam->max_marks_theory ?? 0);
+            $totalMax = (float) ($resolvedPt['max_marks'] ?? $ptExam->max_marks ?? 0);
             if ($theoryMax > 0) {
                 $max = $theoryMax;
             } elseif ($totalMax > 0) {

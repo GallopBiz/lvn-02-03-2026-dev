@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Academic;
 
 use App\Academic\AcademicHelper;
+use App\Academic\Services\SubjectMaxMarksResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Academic\Exam;
 use App\Models\Classes;
@@ -192,13 +193,29 @@ class SeniorConsolidatedMarksheetController extends Controller
                 $hyMaxConfig = $this->getSeniorSubjectMaxMarks(
                     $subjectName,
                     $examMap['term_1']?->max_marks_theory,
-                    $examMap['term_1']?->max_marks_practical
+                    $examMap['term_1']?->max_marks_practical,
+                    $examMap['term_1']?->id,
+                    (int) ($class->id ?? 0),
+                    $subjectId,
+                    $class->class_name ?? null
                 );
                 $annualMaxConfig = $this->getSeniorSubjectMaxMarks(
                     $subjectName,
                     $examMap['term_2']?->max_marks_theory,
-                    $examMap['term_2']?->max_marks_practical
+                    $examMap['term_2']?->max_marks_practical,
+                    $examMap['term_2']?->id,
+                    (int) ($class->id ?? 0),
+                    $subjectId,
+                    $class->class_name ?? null
                 );
+                $hySubjectMax = (float) ($hyMaxConfig['theory'] + $hyMaxConfig['practical']);
+                if ($hySubjectMax <= 0) {
+                    $hySubjectMax = 100.0;
+                }
+                $annualSubjectMax = (float) ($annualMaxConfig['theory'] + $annualMaxConfig['practical']);
+                if ($annualSubjectMax <= 0) {
+                    $annualSubjectMax = 100.0;
+                }
 
                 // Term 1 Marks
                 $pt1Mark = $examMap['pt_1'] ? $this->findMark($marks, $studentId, $subjectId, (int) $examMap['pt_1']->id) : null;
@@ -221,7 +238,7 @@ class SeniorConsolidatedMarksheetController extends Controller
                     $term1GrandSum += $hyTotal;
 
                     $term1ObtainedSum += $hyTotal;
-                    $term1MaxSum += 100.0;
+                    $term1MaxSum += $hySubjectMax;
                 }
 
                 $t1Grade = is_numeric($hyTotal) ? $this->gradeFor((float) $hyTotal) : '';
@@ -247,7 +264,7 @@ class SeniorConsolidatedMarksheetController extends Controller
                     $term2GrandSum += $annualTotal;
 
                     $term2ObtainedSum += $annualTotal;
-                    $term2MaxSum += 100.0;
+                    $term2MaxSum += $annualSubjectMax;
                 }
 
                 $t2Grade = is_numeric($annualTotal) ? $this->gradeFor((float) $annualTotal) : '';
@@ -259,7 +276,7 @@ class SeniorConsolidatedMarksheetController extends Controller
                     $prMin = ($hyMaxConfig['practical'] * 0.33);
                     $thObt = is_numeric($hyTheoryVal) ? (float) $hyTheoryVal : 0.0;
                     $prObt = is_numeric($hyPracticalVal) ? (float) $hyPracticalVal : 0.0;
-                    if ($thObt < $thMin || $prObt < $prMin || (float) $hyTotal < 33.0) {
+                    if ($thObt < $thMin || $prObt < $prMin || (float) $hyTotal < ($hySubjectMax * 0.33)) {
                         $t1Failed = true;
                     }
                 }
@@ -270,7 +287,7 @@ class SeniorConsolidatedMarksheetController extends Controller
                     $aprMin = ($annualMaxConfig['practical'] * 0.33);
                     $athObt = is_numeric($annualTheoryVal) ? (float) $annualTheoryVal : 0.0;
                     $aprObt = is_numeric($annualPracticalVal) ? (float) $annualPracticalVal : 0.0;
-                    if ($athObt < $athMin || $aprObt < $aprMin || (float) $annualTotal < 33.0) {
+                    if ($athObt < $athMin || $aprObt < $aprMin || (float) $annualTotal < ($annualSubjectMax * 0.33)) {
                         $t2Failed = true;
                     }
                 }
@@ -913,8 +930,25 @@ class SeniorConsolidatedMarksheetController extends Controller
         return abs($f - round($f)) < 0.005 ? (string) (int) round($f) : (string) $f;
     }
 
-    public function getSeniorSubjectMaxMarks(string $subjectName, ?int $examTheoryMax = null, ?int $examPracticalMax = null): array
-    {
+    public function getSeniorSubjectMaxMarks(
+        string $subjectName,
+        ?int $examTheoryMax = null,
+        ?int $examPracticalMax = null,
+        ?int $examId = null,
+        ?int $classId = null,
+        ?int $subjectId = null,
+        ?string $className = null
+    ): array {
+        if ($examId && $subjectId) {
+            $resolved = SubjectMaxMarksResolver::resolve($examId, $classId, $subjectId, null, null, $className);
+            if (!empty($resolved['has_subject_override'])) {
+                return [
+                    'theory' => (int) round((float) ($resolved['theory'] ?? 0)),
+                    'practical' => (int) round((float) ($resolved['practical'] ?? 0)),
+                ];
+            }
+        }
+
         if ($examTheoryMax !== null && $examPracticalMax !== null && ($examTheoryMax + $examPracticalMax) === 100) {
             return ['theory' => $examTheoryMax, 'practical' => $examPracticalMax];
         }

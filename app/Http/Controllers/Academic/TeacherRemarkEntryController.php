@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Academic;
 
+use App\Academic\Services\SubjectMaxMarksResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Academic\AcademicRemark;
 use App\Models\Academic\StudentRemark;
@@ -257,10 +258,6 @@ class TeacherRemarkEntryController extends Controller
         $studentIds = collect($request->students)->map(fn ($id) => (int) $id)->filter()->unique()->values();
         $marksRows = DB::connection('dynamic')->table('previosly_saved_marks_entry as psm')
             ->join($studentMarksTable . ' as sm', 'sm.marks_id', '=', 'psm.id')
-            ->leftJoin('academic_exam_subject_marks as esm', function ($join) {
-                $join->on('esm.exam_id', '=', 'psm.exam_id')
-                    ->on('esm.subject_id', '=', 'psm.subject_id');
-            })
             ->leftJoin('academic_exam as ae', 'ae.id', '=', 'psm.exam_id')
             ->where('psm.is_delete', 0)
             ->where('psm.class_id', $request->class_name)
@@ -275,15 +272,18 @@ class TeacherRemarkEntryController extends Controller
                 'sm.mark_practical',
                 'sm.is_absent',
                 'sm.is_absent_pr',
-                'esm.max_marks',
+                'psm.exam_id',
+                'psm.class_id',
+                'psm.subject_id',
                 'ae.max_marks_theory',
                 'ae.max_marks_practical'
             )
             ->get();
 
+        $subjectMaxCache = [];
         $summary = $marksRows
             ->groupBy('student_id')
-            ->map(function ($rows) {
+            ->map(function ($rows) use (&$subjectMaxCache) {
                 $totalObtained = 0;
                 $totalMarks = 0;
 
@@ -292,7 +292,17 @@ class TeacherRemarkEntryController extends Controller
                         ?? $this->markValue($row->subject_marks ?? null)
                         ?? ($this->numericMark($row->mark_theory ?? null) + $this->numericMark($row->mark_practical ?? null));
 
-                    $subjectMax = $this->numericMark($row->max_marks ?? null);
+                    $cacheKey = (int) ($row->exam_id ?? 0) . '_' . (int) ($row->class_id ?? 0) . '_' . (int) ($row->subject_id ?? 0);
+                    if (!array_key_exists($cacheKey, $subjectMaxCache)) {
+                        $resolved = SubjectMaxMarksResolver::resolve(
+                            (int) ($row->exam_id ?? 0),
+                            (int) ($row->class_id ?? 0),
+                            (int) ($row->subject_id ?? 0)
+                        );
+                        $subjectMaxCache[$cacheKey] = (float) ($resolved['max_marks'] ?? 0);
+                    }
+
+                    $subjectMax = $subjectMaxCache[$cacheKey];
                     if ($subjectMax <= 0) {
                         $subjectMax = $this->numericMark($row->max_marks_theory ?? null) + $this->numericMark($row->max_marks_practical ?? null);
                     }
