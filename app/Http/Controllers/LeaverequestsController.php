@@ -249,6 +249,18 @@ class LeaverequestsController extends Controller
 
         $leaveType = HrmsLeaveType::find($leaveTypeId);
 
+        if ($this->isMedicalLeaveType($leaveType, $leaveTypeId)) {
+            $medicalLeaveDays = $isHalfDay ? 0.5 : ($startDate->diffInDays($endDate) + 1);
+            if ($medicalLeaveDays < 3) {
+                Log::warning('Medical leave rejected due to minimum 3 days requirement.', [
+                    'employee_id' => $employeeId,
+                    'leave_type_id' => $leaveTypeId,
+                    'days_requested' => $medicalLeaveDays,
+                ]);
+                return back()->withInput()->with('error', 'Medical leave must be requested for a minimum of 3 days.');
+            }
+        }
+
         $isLwp = ((int) $leaveTypeId === 6)
             || ($leaveType && (int) $leaveType->is_paid === 0)
             || ($leaveType && (stripos($leaveType->name, 'without pay') !== false || stripos($leaveType->name, 'leave application') !== false));
@@ -450,6 +462,14 @@ class LeaverequestsController extends Controller
 
         $leaveType = HrmsLeaveType::find($leaveTypeId);
         $originalLeaveType = HrmsLeaveType::find($leaveRequest->leave_type_id);
+
+        if ($this->isMedicalLeaveType($leaveType, $leaveTypeId)) {
+            $medicalLeaveDays = $isHalfDay ? 0.5 : ($startDate->diffInDays($endDate) + 1);
+            if ($medicalLeaveDays < 3) {
+                return back()->withInput()->with('error', 'Medical leave must be requested for a minimum of 3 days.');
+            }
+        }
+
         $today = now();
 
         if ($leaveType->apply_before_days) {
@@ -573,6 +593,12 @@ class LeaverequestsController extends Controller
         Mail::to($leaveDetails['employee_email'])->send(new LeaveAppliedNotification($leaveDetails));
 
         return redirect()->route('leaverequests')->with('success', 'Leave request updated successfully.');
+    }
+
+    private function isMedicalLeaveType(?HrmsLeaveType $leaveType, $leaveTypeId): bool
+    {
+        return (int) $leaveTypeId === 3
+            || ($leaveType && stripos((string) $leaveType->name, 'medical') !== false);
     }
 
     private function hasDuplicateLeaveRequest(int $employeeId, Carbon $startDate, Carbon $endDate, ?int $ignoreRequestId = null): bool

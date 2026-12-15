@@ -433,16 +433,97 @@
         return true;
     }
 
+    function isMedicalLeaveOption(optionElement) {
+        if (!optionElement || !optionElement.value) return false;
+        return String(optionElement.value) === '3' || optionElement.text.toLowerCase().includes('medical leave');
+    }
+
+    function parseLeaveUtcDate(dateStr) {
+        if (!dateStr) return null;
+        const parts = dateStr.split('-');
+        if (parts.length !== 3) return null;
+        const year = parseInt(parts[0], 10);
+        const month = parseInt(parts[1], 10);
+        const day = parseInt(parts[2], 10);
+        if (isNaN(year) || isNaN(month) || isNaN(day)) return null;
+        return Date.UTC(year, month - 1, day);
+    }
+
+    function getRequestedMedicalLeaveDays() {
+        const isHalfDay = document.getElementById('is_half_day')?.checked;
+        if (isHalfDay) return 0.5;
+
+        const startUtc = parseLeaveUtcDate(document.getElementById('start_date')?.value || '');
+        const endUtc = parseLeaveUtcDate(document.getElementById('end_date')?.value || '');
+        if (startUtc === null || endUtc === null) return null;
+
+        return Math.round((endUtc - startUtc) / 86400000) + 1;
+    }
+
+    function showMedicalLeaveMinDaysAlert() {
+        const message = 'Medical leave must be requested for a minimum of 3 days.';
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                icon: 'warning',
+                title: 'Minimum 3 Days Required',
+                text: message,
+                confirmButtonColor: '#0d6efd',
+                confirmButtonText: 'OK'
+            });
+        } else {
+            alert(message);
+        }
+    }
+
+    function checkMedicalLeaveMinDays(showAlert = true, triggerSource = 'submit') {
+        const leaveTypeSelect = document.getElementById('leave_type_id');
+        if (!leaveTypeSelect) return true;
+
+        const selectedOption = leaveTypeSelect.options[leaveTypeSelect.selectedIndex];
+        if (!isMedicalLeaveOption(selectedOption)) return true;
+
+        const requestedDays = getRequestedMedicalLeaveDays();
+
+        if (requestedDays === null) {
+            if (triggerSource === 'leave_type' && showAlert) {
+                showMedicalLeaveMinDaysAlert();
+            }
+            return triggerSource !== 'submit';
+        }
+
+        if (requestedDays < 3) {
+            if (showAlert) {
+                showMedicalLeaveMinDaysAlert();
+            }
+            return false;
+        }
+
+        return true;
+    }
+
     document.getElementById('progress-form')?.addEventListener('submit', function (e) {
         const leaveTypeSelect = document.getElementById('leave_type_id');
         if (leaveTypeSelect && !checkLeaveBalanceAlert(leaveTypeSelect, true)) {
             e.preventDefault();
             return false;
         }
+        if (!checkMedicalLeaveMinDays(true, 'submit')) {
+            e.preventDefault();
+            return false;
+        }
     });
 
     document.getElementById('leave_type_id')?.addEventListener('change', function () {
-        checkLeaveBalanceAlert(this, true);
+        if (!checkLeaveBalanceAlert(this, true)) {
+            return;
+        }
+        checkMedicalLeaveMinDays(true, 'leave_type');
+    });
+
+    ['start_date', 'end_date', 'is_half_day'].forEach(function (fieldId) {
+        document.getElementById(fieldId)?.addEventListener('change', function () {
+            checkMedicalLeaveMinDays(true, 'date');
+        });
     });
 
     if (window.jQuery && $.fn.select2) {
