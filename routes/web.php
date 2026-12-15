@@ -1695,6 +1695,7 @@ Route::delete('/academic/exams/{id}', [ExamController::class, 'destroy'])->name(
 
 Route::get('academic/generate-rolls/{class}/{section}/{session}', [SeatingArrangementController::class, 'generateRollNumbers'])->name('academic.generate-rolls');
 Route::post('academic/generate-rolls-selected', [SeatingArrangementController::class, 'generateRollNumbersForSelected'])->name('academic.generate-rolls.selected');
+Route::delete('academic/delete-rolls', [SeatingArrangementController::class, 'deleteRollNumbers'])->name('academic.delete-rolls');
 Route::post('academic/room-numbers', [SeatingArrangementController::class, 'saveRoomNumbers'])->name('academic.room-numbers.save');
 Route::get('academic/print-admit-cards/{class}/{section}/{session}', [SeatingArrangementController::class, 'printAdmitCards'])->name('academic.print-admit-cards');
 Route::get('academic/print-admit-card-student/{student}/{session}', [SeatingArrangementController::class, 'printAdmitCardForStudent'])->name('academic.print-admit-card.student');

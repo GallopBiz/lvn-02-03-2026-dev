@@ -55,10 +55,12 @@
     @if(!empty($className) && !empty($sectionName) && !empty($sessionName))
         <div class="d-flex justify-content-between align-items-center mb-3">
             <h5 class="mb-0">{{ \App\Academic\AcademicHelper::formatClassSection($className, $sectionName) }} ({{ $sessionName }})</h5>
-            <div>
-                <a id="bulkGenerateBtn" href="{{ route('academic.generate-rolls', ['class' => $className, 'section' => $sectionName, 'session' => $sessionName, 'exam_id' => $selectedExamId]) }}" class="btn btn-warning d-none">
-                    Generate Roll No (Bulk)
-                </a>
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                @if(!$hasGeneratedRolls)
+                    <a id="bulkGenerateBtn" href="{{ route('academic.generate-rolls', ['class' => $className, 'section' => $sectionName, 'session' => $sessionName, 'exam_id' => $selectedExamId]) }}" class="btn btn-warning d-none">
+                        Generate Roll No (Bulk)
+                    </a>
+                @endif
                 <button id="selectedGenerateBtn" type="button" class="btn btn-primary d-none">
                     Generate Roll No (Selected Students)
                 </button>
@@ -69,6 +71,22 @@
                     Print Admit Cards (Selected)
                 </button>
                 @if($hasGeneratedRolls)
+                    <button id="selectedDeleteBtn" type="button" class="btn btn-outline-danger d-none">
+                        Delete Roll No (Selected)
+                    </button>
+                    <a href="{{ route('academic.generate-rolls', ['class' => $className, 'section' => $sectionName, 'session' => $sessionName, 'exam_id' => $selectedExamId]) }}" class="btn btn-warning" onclick="return confirm('Regenerate roll numbers using each student\'s current section?');">
+                        Regenerate Roll Numbers
+                    </a>
+                    <form method="POST" action="{{ route('academic.delete-rolls') }}" class="d-inline" onsubmit="return confirm('Are you sure you want to delete ALL generated roll numbers for this class, section, and exam?');">
+                        @csrf
+                        @method('DELETE')
+                        <input type="hidden" name="class_name" value="{{ $className }}">
+                        <input type="hidden" name="section_name" value="{{ $sectionName }}">
+                        <input type="hidden" name="exam_id" value="{{ $selectedExamId }}">
+                        <button type="submit" class="btn btn-danger">
+                            Delete Roll Numbers (All)
+                        </button>
+                    </form>
                     <a href="{{ route('academic.download-rolls', ['class' => $className, 'section' => $sectionName, 'session' => $sessionName, 'exam_id' => $selectedExamId]) }}" class="btn btn-success">
                         Download
                     </a>
@@ -90,6 +108,15 @@
             <input type="hidden" name="section_name" value="{{ $sectionName }}">
             <input type="hidden" name="exam_id" value="{{ $selectedExamId }}">
             <div id="selectedStudentsPrintContainer"></div>
+        </form>
+
+        <form id="selectedDeleteForm" method="POST" action="{{ route('academic.delete-rolls') }}">
+            @csrf
+            @method('DELETE')
+            <input type="hidden" name="class_name" value="{{ $className }}">
+            <input type="hidden" name="section_name" value="{{ $sectionName }}">
+            <input type="hidden" name="exam_id" value="{{ $selectedExamId }}">
+            <div id="selectedStudentsDeleteContainer"></div>
         </form>
 
         @if(empty($selectedExamId))
@@ -161,6 +188,11 @@
                                     <a href="{{ route('academic.generate-roll.student', ['student' => $student->id, 'session' => $sessionName, 'exam_id' => $selectedExamId]) }}" class="btn btn-sm btn-primary">
                                         Generate Roll No
                                     </a>
+                                    @if(!empty($rollMap[$student->id]))
+                                        <button type="button" class="btn btn-sm btn-danger delete-single-roll-btn" data-student-id="{{ $student->id }}" data-student-name="{{ $student->student_name }}">
+                                            Delete Roll No
+                                        </button>
+                                    @endif
                                     <a href="{{ route('academic.print-admit-card.student', ['student' => $student->id, 'session' => $sessionName, 'exam_id' => $selectedExamId]) }}" class="btn btn-sm btn-info" target="_blank">
                                         Print Admit Card
                                     </a>
@@ -199,12 +231,16 @@
         var selectedContainer = document.getElementById('selectedStudentsContainer');
         var selectedPrintForm = document.getElementById('selectedPrintForm');
         var selectedPrintContainer = document.getElementById('selectedStudentsPrintContainer');
+        var selectedDeleteBtn = document.getElementById('selectedDeleteBtn');
+        var selectedDeleteForm = document.getElementById('selectedDeleteForm');
+        var selectedDeleteContainer = document.getElementById('selectedStudentsDeleteContainer');
+        var singleDeleteBtns = Array.from(document.querySelectorAll('.delete-single-roll-btn'));
         var bulkRoomNo = document.getElementById('bulkRoomNo');
         var applyRoomSelectedBtn = document.getElementById('applyRoomSelectedBtn');
         var applyRoomAllBtn = document.getElementById('applyRoomAllBtn');
         var roomInputs = Array.from(document.querySelectorAll('.room-input'));
 
-        if (!selectAll || checkboxes.length === 0 || !bulkBtn || !selectedBtn || !bulkPrintBtn || !selectedPrintBtn || !selectedForm || !selectedContainer || !selectedPrintForm || !selectedPrintContainer) {
+        if (!selectAll || checkboxes.length === 0 || !selectedBtn || !bulkPrintBtn || !selectedPrintBtn || !selectedForm || !selectedContainer || !selectedPrintForm || !selectedPrintContainer) {
             return;
         }
 
@@ -216,10 +252,15 @@
             var checked = getChecked();
             var hasSelection = checked.length > 0;
             var allSelected = checked.length === checkboxes.length && checkboxes.length > 0;
-            bulkBtn.classList.toggle('d-none', !allSelected);
+            if (bulkBtn) {
+                bulkBtn.classList.toggle('d-none', !allSelected);
+            }
             bulkPrintBtn.classList.toggle('d-none', !allSelected);
             selectedBtn.classList.toggle('d-none', !hasSelection);
             selectedPrintBtn.classList.toggle('d-none', !hasSelection);
+            if (selectedDeleteBtn) {
+                selectedDeleteBtn.classList.toggle('d-none', !hasSelection);
+            }
             selectAll.checked = allSelected;
         }
 
@@ -264,6 +305,47 @@
             if (checked.length > 0) {
                 selectedPrintForm.submit();
             }
+        });
+
+        if (selectedDeleteBtn && selectedDeleteForm && selectedDeleteContainer) {
+            selectedDeleteBtn.addEventListener('click', function () {
+                var checked = getChecked();
+                if (checked.length === 0) {
+                    return;
+                }
+                if (!confirm('Delete roll numbers for the selected ' + checked.length + ' student(s)?')) {
+                    return;
+                }
+                selectedDeleteContainer.innerHTML = '';
+                checked.forEach(function (cb) {
+                    var input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = 'student_ids[]';
+                    input.value = cb.value;
+                    selectedDeleteContainer.appendChild(input);
+                });
+                selectedDeleteForm.submit();
+            });
+        }
+
+        singleDeleteBtns.forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                if (!selectedDeleteForm || !selectedDeleteContainer) {
+                    return;
+                }
+                var studentId = btn.dataset.studentId;
+                var studentName = btn.dataset.studentName || 'this student';
+                if (!confirm('Delete roll number for ' + studentName + '?')) {
+                    return;
+                }
+                selectedDeleteContainer.innerHTML = '';
+                var input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = 'student_id';
+                input.value = studentId;
+                selectedDeleteContainer.appendChild(input);
+                selectedDeleteForm.submit();
+            });
         });
 
         if (bulkRoomNo && applyRoomSelectedBtn && applyRoomAllBtn && roomInputs.length > 0) {

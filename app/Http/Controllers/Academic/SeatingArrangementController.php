@@ -161,7 +161,7 @@ class SeatingArrangementController extends Controller
         }
 
         $student = DB::connection('dynamic')->table('student_registration as sr')
-            ->join('classes as c', 'c.id', '=', 'sr.class_id')
+            ->leftJoin('classes as c', 'c.id', '=', 'sr.class_id')
             ->where('sr.id', $studentId)
             ->where(function ($query) {
                 $query->where('sr.is_archived', 0)->orWhereNull('sr.is_archived');
@@ -173,8 +173,7 @@ class SeatingArrangementController extends Controller
             return redirect()->route('academic.roll-no-tools')->with('error', 'Student not found!');
         }
 
-        $className = $student->mapped_class_name ?? $student->class_name;
-        $sectionName = $student->mapped_section_name ?? $student->section_name;
+        [$className, $sectionName] = $this->resolveStudentEffectiveClassSection($student);
 
         $students = $this->getClassSectionStudents($className, $sectionName, $sessionName);
         if ($students->isEmpty()) {
@@ -193,7 +192,33 @@ class SeatingArrangementController extends Controller
             return $this->redirectToTools($className, $sectionName, $sessionName, $examId, 'error', 'Student not found in selected class/section list.');
         }
 
+        $existingRoomNo = null;
+        if ($this->hasRoomNoColumn()) {
+            $existingRoomNo = StudentRollNo::query()
+                ->where('student_id', $studentId)
+                ->where('session_id', $sessionName)
+                ->where('exam_id', (int) $examId)
+                ->whereNotNull('room_no')
+                ->value('room_no');
+        }
+
+        // Remove any stale roll allocations for this student under an old class/section for the same session/exam
+        StudentRollNo::query()
+            ->where('student_id', $studentId)
+            ->where('session_id', $sessionName)
+            ->where('exam_id', (int) $examId)
+            ->where(function ($q) use ($className, $sectionName) {
+                $q->where('class_id', '!=', $className)
+                    ->orWhere('section_id', '!=', $sectionName);
+            })
+            ->delete();
+
         $rollNo = $this->resolveClassCode($className) . $this->resolveSectionDigit($sectionName) . sprintf('%02d', $serial);
+        $attributes = ['roll_no' => $rollNo];
+        if ($this->hasRoomNoColumn() && $existingRoomNo !== null) {
+            $attributes['room_no'] = $existingRoomNo;
+        }
+
         StudentRollNo::updateOrCreate(
             [
                 'student_id' => $studentId,
@@ -202,7 +227,7 @@ class SeatingArrangementController extends Controller
                 'session_id' => $sessionName,
                 'exam_id' => (int) $examId,
             ],
-            ['roll_no' => $rollNo]
+            $attributes
         );
 
         return $this->redirectToTools($className, $sectionName, $sessionName, $examId, 'success', 'Roll number generated/updated for student.');
@@ -235,6 +260,49 @@ class SeatingArrangementController extends Controller
         $this->assignRollNumbers($allClassStudents, $className, $sectionName, $sessionName, (int) $examId);
 
         return $this->redirectToTools($className, $sectionName, $sessionName, $examId, 'success', 'Roll numbers generated for selected students.');
+    }
+
+    public function deleteRollNumbers(Request $request)
+    {
+        $sessionName = $this->resolveActiveSessionName();
+        $className = trim((string) $request->input('class_name', ''));
+        $sectionName = trim((string) $request->input('section_name', ''));
+        $examId = $request->input('exam_id');
+
+        if ($className === '' || $sectionName === '' || empty($examId)) {
+            return $this->redirectToTools($className, $sectionName, (string) $sessionName, $examId, 'error', 'Please select class, section, and exam before deleting roll numbers.');
+        }
+
+        $studentIds = array_values(array_filter(array_map('intval', (array) $request->input('student_ids', []))));
+        if ($request->filled('student_id')) {
+            $singleId = (int) $request->input('student_id');
+            if ($singleId > 0) {
+                $studentIds[] = $singleId;
+                $studentIds = array_values(array_unique($studentIds));
+            }
+        }
+
+        $query = StudentRollNo::query()
+            ->where('class_id', $className)
+            ->where('section_id', $sectionName)
+            ->where('session_id', $sessionName)
+            ->where('exam_id', (int) $examId);
+
+        if (!empty($studentIds)) {
+            $query->whereIn('student_id', $studentIds);
+        }
+
+        $deletedCount = $query->delete();
+
+        if ($deletedCount > 0) {
+            $message = !empty($studentIds)
+                ? 'Selected student roll number(s) deleted successfully.'
+                : 'Generated roll numbers deleted successfully.';
+
+            return $this->redirectToTools($className, $sectionName, (string) $sessionName, $examId, 'success', $message);
+        }
+
+        return $this->redirectToTools($className, $sectionName, (string) $sessionName, $examId, 'error', 'No generated roll numbers found to delete.');
     }
 
     public function saveRoomNumbers(Request $request)
@@ -338,25 +406,29 @@ class SeatingArrangementController extends Controller
         }
 
         $student = DB::connection('dynamic')->table('student_registration as sr')
-            ->join('classes as c', 'c.id', '=', 'sr.class_id')
+            ->leftJoin('classes as c', 'c.id', '=', 'sr.class_id')
             ->where('sr.id', $studentId)
             ->where(function ($query) {
                 $query->where('sr.is_archived', 0)->orWhereNull('sr.is_archived');
             })
-            ->select('sr.*', 'c.class_name as class_name', 'c.section_name as section_name')
+            ->select('sr.*', 'c.class_name as mapped_class_name', 'c.section_name as mapped_section_name')
             ->first();
 
         if (!$student) {
             return redirect()->route('academic.roll-no-tools')->with('error', 'Student not found!');
         }
 
+        [$effectiveClass, $effectiveSection] = $this->resolveStudentEffectiveClassSection($student);
+        $student->class_name = $effectiveClass;
+        $student->section_name = $effectiveSection;
+
         $students = collect([$student]);
-        $this->applyRollAndRoomNumbers($students, $student->class_name, $student->section_name, $sessionName, (int) $examId);
+        $this->applyRollAndRoomNumbers($students, $effectiveClass, $effectiveSection, $sessionName, (int) $examId);
 
         $data = [
             'students' => $students,
-            'className' => $student->class_name,
-            'sectionName' => $student->section_name,
+            'className' => $effectiveClass,
+            'sectionName' => $effectiveSection,
             'sessionName' => $sessionName,
             'exam' => $exam,
         ];
@@ -508,12 +580,55 @@ class SeatingArrangementController extends Controller
             $students = $this->orderSeniorStudentsByCombination($students, $className, $sectionName);
         }
 
+        $hasRoomCol = $this->hasRoomNoColumn();
+        $currentStudentIds = $students->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+
+        $existingRoomsByStudent = collect();
+        if ($hasRoomCol && !empty($currentStudentIds)) {
+            $existingRoomsByStudent = StudentRollNo::query()
+                ->whereIn('student_id', $currentStudentIds)
+                ->where('session_id', $sessionName)
+                ->where('exam_id', $examId)
+                ->whereNotNull('room_no')
+                ->pluck('room_no', 'student_id');
+        }
+
+        // Remove roll numbers in this class/section/session/exam for students who are no longer in this section
+        $staleSectionQuery = StudentRollNo::query()
+            ->where('class_id', $className)
+            ->where('section_id', $sectionName)
+            ->where('session_id', $sessionName)
+            ->where('exam_id', $examId);
+
+        if (!empty($currentStudentIds)) {
+            $staleSectionQuery->whereNotIn('student_id', $currentStudentIds);
+        }
+        $staleSectionQuery->delete();
+
+        // Remove stale old-section/class roll allocations for current section students so moved students move cleanly
+        if (!empty($currentStudentIds)) {
+            StudentRollNo::query()
+                ->whereIn('student_id', $currentStudentIds)
+                ->where('session_id', $sessionName)
+                ->where('exam_id', $examId)
+                ->where(function ($q) use ($className, $sectionName) {
+                    $q->where('class_id', '!=', $className)
+                        ->orWhere('section_id', '!=', $sectionName);
+                })
+                ->delete();
+        }
+
         $classCode = $this->resolveClassCode($className);
         $sectionCode = $this->resolveSectionDigit($sectionName);
         $serial = 1;
 
         foreach ($students as $student) {
             $rollNo = $classCode . $sectionCode . sprintf('%02d', $serial);
+            $attributes = ['roll_no' => $rollNo];
+
+            if ($hasRoomCol && $existingRoomsByStudent->has($student->id)) {
+                $attributes['room_no'] = $existingRoomsByStudent->get($student->id);
+            }
 
             StudentRollNo::updateOrCreate(
                 [
@@ -523,7 +638,7 @@ class SeatingArrangementController extends Controller
                     'session_id' => $sessionName,
                     'exam_id' => $examId,
                 ],
-                ['roll_no' => $rollNo]
+                $attributes
             );
 
             $serial++;
@@ -625,6 +740,36 @@ class SeatingArrangementController extends Controller
         return '9';
     }
 
+    private function resolveStudentEffectiveClassSection(object $student): array
+    {
+        $json = [];
+        if (!empty($student->json_str)) {
+            $decoded = is_array($student->json_str) ? $student->json_str : json_decode((string) $student->json_str, true);
+            if (is_array($decoded)) {
+                $json = $decoded;
+            }
+        }
+
+        // Direct student_registration columns take precedence over stale class_id joins (e.g. after section transfer)
+        $effectiveClass = trim((string) ($student->class_name ?? ''));
+        if ($effectiveClass === '') {
+            $effectiveClass = trim((string) ($json['classname'] ?? $json['class_name'] ?? ''));
+        }
+        if ($effectiveClass === '') {
+            $effectiveClass = trim((string) ($student->mapped_class_name ?? ''));
+        }
+
+        $effectiveSection = trim((string) ($student->section_name ?? ''));
+        if ($effectiveSection === '') {
+            $effectiveSection = trim((string) ($json['section_name'] ?? ''));
+        }
+        if ($effectiveSection === '') {
+            $effectiveSection = trim((string) ($student->mapped_section_name ?? ''));
+        }
+
+        return [$effectiveClass, $effectiveSection];
+    }
+
     private function getClassSectionStudents(string $className, string $sectionName, string $sessionName, array $studentIds = []): Collection
     {
         $query = DB::connection('dynamic')
@@ -633,32 +778,26 @@ class SeatingArrangementController extends Controller
             ->where(function ($query) {
                 $query->where('sr.is_archived', 0)->orWhereNull('sr.is_archived');
             })
-            ->where(function ($q) use ($className, $sectionName) {
-                // Match class/section either via joined classes table or direct columns/json fields
-                $q->where(function ($q2) use ($className, $sectionName) {
-                    $q2->where('c.class_name', $className)
-                       ->where('c.section_name', $sectionName);
-                })
-                ->orWhere(function ($q2) use ($className, $sectionName) {
-                    $q2->where('sr.class_name', $className)
-                       ->where(function ($q3) use ($sectionName) {
-                           $q3->where('sr.section_name', $sectionName);
-                           if (DB::connection('dynamic')->getDriverName() === 'sqlite') {
-                               $q3->orWhere('sr.json_str', 'like', '%"section_name":"' . $sectionName . '"%');
-                           } else {
-                               $q3->orWhereJsonContains('sr.json_str->section_name', $sectionName);
-                           }
-                       });
-                });
+            ->where(function ($q) use ($className) {
+                $q->where('sr.class_name', $className)
+                    ->orWhere('c.class_name', $className);
             })
-            ->select('sr.*')
+            ->select('sr.*', 'c.class_name as mapped_class_name', 'c.section_name as mapped_section_name')
             ->orderBy('sr.student_name');
 
         if (!empty($studentIds)) {
             $query->whereIn('sr.id', $studentIds);
         }
 
-        $students = $query->get();
+        $targetClass = trim($className);
+        $targetSection = trim($sectionName);
+
+        $students = $query->get()->filter(function ($student) use ($targetClass, $targetSection) {
+            [$effectiveClass, $effectiveSection] = $this->resolveStudentEffectiveClassSection($student);
+
+            return strcasecmp($effectiveClass, $targetClass) === 0
+                && strcasecmp($effectiveSection, $targetSection) === 0;
+        })->values();
 
         if ($this->isSeniorClass($className)) {
             return $this->orderSeniorStudentsByCombination($students, $className, $sectionName);
