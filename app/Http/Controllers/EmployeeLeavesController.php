@@ -22,6 +22,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use App\Services\Hrms\CasualLeaveBalanceService;
 
 class EmployeeLeavesController extends Controller
@@ -328,6 +329,10 @@ class EmployeeLeavesController extends Controller
                     'is_half_day' => $mainRequest->is_half_day,
                     'half_day_type' => $mainRequest->half_day_type,
                     'cl_days_deducted' => $clDaysDeducted,
+                    'is_admin_modified' => (bool) ($mainRequest->is_admin_modified ?? false),
+                    'modified_by' => $mainRequest->modified_by ?? null,
+                    'modified_at' => $mainRequest->modified_at ?? null,
+                    'admin_modification_note' => $mainRequest->admin_modification_note ?? null,
                 ]);
             }
 
@@ -337,6 +342,174 @@ class EmployeeLeavesController extends Controller
 
     return back()->with('success', 'Leave request processed date-wise.');
 }
+
+    public function editLeaveRequest(Request $request, $id)
+    {
+        $leaveRequest = HrmsLeaveRequest::findOrFail($id);
+
+        $validator = Validator::make($request->all(), [
+            'start_date' => 'required|date',
+            'end_date' => 'required|date|after_or_equal:start_date',
+            'leave_type_id' => 'required|integer|exists:hrms_leave_types,id',
+            'reason' => 'required|string',
+            'half_day_type' => 'nullable|in:first,second',
+            'admin_remark' => 'nullable|string|max:500',
+        ]);
+
+        if ($validator->fails()) {
+            return back()->withErrors($validator)->with('error', $validator->errors()->first());
+        }
+
+        Carbon::setWeekendDays([Carbon::SUNDAY]);
+        $oldStart = Carbon::parse($leaveRequest->start_date);
+        $oldEnd = Carbon::parse($leaveRequest->end_date);
+        $newStart = Carbon::parse($request->input('start_date'));
+        $newEnd = Carbon::parse($request->input('end_date'));
+
+        $oldIsHalfDay = in_array(strtolower(trim((string) $leaveRequest->is_half_day)), ['1', 'true', 'yes', 'on'], true);
+        $newIsHalfDay = $request->boolean('is_half_day');
+        $oldHalfDayType = $oldIsHalfDay ? strtolower(trim((string) $leaveRequest->half_day_type)) : '';
+        $newHalfDayType = $newIsHalfDay ? strtolower(trim((string) ($request->input('half_day_type') ?: 'first'))) : null;
+
+        if ($newIsHalfDay && !$newStart->equalTo($newEnd)) {
+            return back()->with('error', 'Half day leave is only allowed for a single day.');
+        }
+
+        $employee = HrmsEmployee::findOrFail($leaveRequest->employee_id);
+        $oldLeaveType = HrmsLeaveType::find($leaveRequest->leave_type_id);
+        $newLeaveTypeId = (int) $request->input('leave_type_id');
+        $newLeaveType = HrmsLeaveType::findOrFail($newLeaveTypeId);
+
+        $statusLower = strtolower(trim((string) $leaveRequest->status));
+        $balanceIsActive = $statusLower !== 'rejected' && empty($leaveRequest->rollback_done);
+
+        $oldDays = $oldIsHalfDay ? 0.5 : ($oldStart->diffInWeekdays($oldEnd) + 1);
+        $newDays = $newIsHalfDay ? 0.5 : ($newStart->diffInWeekdays($newEnd) + 1);
+
+        try {
+            DB::transaction(function () use (
+                $leaveRequest,
+                $employee,
+                $oldLeaveType,
+                $newLeaveType,
+                $newLeaveTypeId,
+                $oldIsHalfDay,
+                $newIsHalfDay,
+                $oldHalfDayType,
+                $newHalfDayType,
+                $oldStart,
+                $oldEnd,
+                $newStart,
+                $newEnd,
+                $oldDays,
+                $newDays,
+                $balanceIsActive,
+                $request
+            ) {
+                $newClDaysDeducted = $leaveRequest->cl_days_deducted;
+
+                if ($balanceIsActive) {
+                    // 1. Reverse previous leave balance deduction
+                    if ($oldIsHalfDay) {
+                        if ($leaveRequest->cl_days_deducted !== null) {
+                            app(CasualLeaveBalanceService::class)->refund(
+                                $employee,
+                                (float) $leaveRequest->cl_days_deducted
+                            );
+                        } elseif ($oldLeaveType && $oldLeaveType->is_paid) {
+                            $oldBalance = HrmsEmployeeLeaveBalance::where('employee_id', $employee->id)
+                                ->where('leave_type_id', $leaveRequest->leave_type_id)
+                                ->lockForUpdate()
+                                ->first();
+                            if ($oldBalance) {
+                                $oldBalance->balance = round((float) $oldBalance->balance + 0.5, 1);
+                                $oldBalance->save();
+                            }
+                        }
+                    } elseif ($oldLeaveType && $oldLeaveType->is_paid) {
+                        $oldBalance = HrmsEmployeeLeaveBalance::where('employee_id', $employee->id)
+                            ->where('leave_type_id', $leaveRequest->leave_type_id)
+                            ->lockForUpdate()
+                            ->first();
+                        if ($oldBalance) {
+                            $oldBalance->balance = round((float) $oldBalance->balance + $oldDays, 1);
+                            $oldBalance->save();
+                        }
+                    }
+
+                    // 2. Apply updated leave balance deduction
+                    $newClDaysDeducted = null;
+                    if ($newIsHalfDay) {
+                        if ($newLeaveType->is_paid) {
+                            $newClDaysDeducted = app(CasualLeaveBalanceService::class)->deduct($employee, 0.5);
+                        }
+                    } elseif ($newLeaveType->is_paid) {
+                        $newBalance = HrmsEmployeeLeaveBalance::where('employee_id', $employee->id)
+                            ->where('leave_type_id', $newLeaveTypeId)
+                            ->lockForUpdate()
+                            ->first();
+                        if (!$newBalance || (float) $newBalance->balance < $newDays) {
+                            throw new \DomainException("Insufficient leave balance in {$newLeaveType->name} ({$newDays} day(s) required).");
+                        }
+                        $newBalance->balance = round((float) $newBalance->balance - $newDays, 1);
+                        $newBalance->save();
+                    }
+                } elseif (!$newIsHalfDay) {
+                    $newClDaysDeducted = null;
+                }
+
+                $changes = [];
+                if ((int) $leaveRequest->leave_type_id !== $newLeaveTypeId) {
+                    $oldName = $oldLeaveType->name ?? 'N/A';
+                    $changes[] = "Leave Type: {$oldName} -> {$newLeaveType->name}";
+                }
+                if ($oldStart->toDateString() !== $newStart->toDateString() || $oldEnd->toDateString() !== $newEnd->toDateString()) {
+                    $changes[] = 'Dates: ' . $oldStart->format('d-m-Y') . ' to ' . $oldEnd->format('d-m-Y')
+                        . ' -> ' . $newStart->format('d-m-Y') . ' to ' . $newEnd->format('d-m-Y');
+                }
+                $oldHalfLabel = $oldIsHalfDay ? ucfirst($oldHalfDayType ?: 'first') . ' Half' : 'Full Day';
+                $newHalfLabel = $newIsHalfDay ? ucfirst($newHalfDayType) . ' Half' : 'Full Day';
+                if ($oldHalfLabel !== $newHalfLabel) {
+                    $changes[] = "Duration: {$oldHalfLabel} -> {$newHalfLabel}";
+                }
+                $newReason = trim((string) $request->input('reason'));
+                if (trim((string) $leaveRequest->reason) !== $newReason) {
+                    $changes[] = 'Note updated';
+                }
+                $adminRemark = trim((string) $request->input('admin_remark', ''));
+                if ($adminRemark !== '') {
+                    $changes[] = "Remark: {$adminRemark}";
+                }
+
+                $updateData = [
+                    'leave_type_id' => $newLeaveTypeId,
+                    'start_date' => $newStart->toDateString(),
+                    'end_date' => $newEnd->toDateString(),
+                    'reason' => $newReason,
+                    'is_half_day' => $newIsHalfDay ? 1 : 0,
+                    'half_day_type' => $newIsHalfDay ? $newHalfDayType : null,
+                    'cl_days_deducted' => $newClDaysDeducted,
+                ];
+
+                if (!empty($changes) && Schema::hasColumn('hrms_leave_requests', 'is_admin_modified')) {
+                    $summary = implode(' | ', $changes);
+                    $existingNote = trim((string) ($leaveRequest->admin_modification_note ?? ''));
+                    $updateData['is_admin_modified'] = true;
+                    $updateData['modified_by'] = auth()->id();
+                    $updateData['modified_at'] = now();
+                    $updateData['admin_modification_note'] = $existingNote !== ''
+                        ? ($existingNote . '; ' . $summary)
+                        : $summary;
+                }
+
+                $leaveRequest->update($updateData);
+            });
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', 'Leave request updated successfully.');
+    }
 
     private function ensureHalfDayCasualLeaveDeducted(HrmsLeaveRequest $leaveRequest): void
     {

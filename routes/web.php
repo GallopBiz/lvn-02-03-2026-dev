@@ -1331,6 +1331,7 @@ Route::post('/get-leave-types', [LeaverequestsController::class, 'getLeaveTypesB
 Route::get('employeeleaves',[EmployeeLeavesController::class, 'index'])->name('employeeleaves');
 Route::get('employeeleaves/export', [EmployeeLeavesController::class, 'export'])->name('employeeleaves.export');
 Route::post('/employeeleaves/{id}/update', [EmployeeLeavesController::class, 'updateLeaveStatus'])->name('employeeleaves.update');
+Route::post('/employeeleaves/{id}/edit', [EmployeeLeavesController::class, 'editLeaveRequest'])->name('employeeleaves.edit');
 Route::get(
     'employee-leave-report',
     [LeaverequestsController::class, 'leaveReport']

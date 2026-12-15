@@ -18,6 +18,19 @@
             </div>
             <div class="separator-breadcrumb border-top"></div>
 
+            @if(session('success'))
+                <div class="alert alert-success alert-dismissible fade show" role="alert">
+                    {{ session('success') }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            @endif
+            @if(session('error'))
+                <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                    {{ session('error') }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            @endif
+
             <div class="card text-start">
                 <div class="card-body">
 					<form method="GET" action="{{ url()->current() }}" class="row g-2 mb-3">
@@ -125,9 +138,87 @@
                                             @endif
                                         </td>
                                         <td>{{ strlen($streams->reason) > 60 ? substr($streams->reason, 0, 60) . '...' : $streams->reason }}</td>
-                                        <td class="uperletter">{{ $streams->status }}</td>
-                                        <td class='d-flex'>
+                                        <td class="uperletter">
+                                            {{ $streams->status }}
+                                            @if($streams->is_admin_modified)
+                                                <div class="mt-1">
+                                                    <span class="badge bg-info text-dark" title="{{ $streams->admin_modification_note }}">Modified by Admin</span>
+                                                </div>
+                                                @if(!empty($streams->admin_modification_note))
+                                                    <small class="text-muted d-block" style="font-size: 0.75rem; text-transform: none;">{{ Str::limit($streams->admin_modification_note, 80) }}</small>
+                                                @endif
+                                            @endif
+                                        </td>
+                                        <td class='d-flex flex-wrap'>
                                             <button class="btn btn-primary m-1" data-bs-toggle="modal" data-bs-target="#viewModal{{ $streams->id }}">View</button>
+                                            <button class="btn btn-warning m-1" data-bs-toggle="modal" data-bs-target="#editModal{{ $streams->id }}">Edit</button>
+                                            <!-- Edit Modal -->
+                                            <div class="modal fade" id="editModal{{ $streams->id }}" tabindex="-1" aria-labelledby="editModalLabel{{ $streams->id }}" aria-hidden="true">
+                                                <div class="modal-dialog modal-lg">
+                                                    <div class="modal-content">
+                                                        <form method="POST" action="{{ route('employeeleaves.edit', $streams->id) }}">
+                                                            @csrf
+                                                            @php
+                                                                $editIsHalfDay = in_array(strtolower(trim((string) $streams->is_half_day)), ['1', 'true', 'yes', 'on'], true);
+                                                            @endphp
+                                                            <div class="modal-header">
+                                                                <h5 class="modal-title" id="editModalLabel{{ $streams->id }}">
+                                                                    Edit Leave Request - {{ $streams->employee->first_name }} {{ $streams->employee->last_name }}
+                                                                    <span class="badge bg-secondary ms-2">{{ ucfirst($streams->status) }}</span>
+                                                                </h5>
+                                                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                                                            </div>
+                                                            <div class="modal-body text-start">
+                                                                <div class="row g-3">
+                                                                    <div class="col-md-4">
+                                                                        <label class="form-label">Leave Type <span class="text-danger">*</span></label>
+                                                                        <select name="leave_type_id" class="form-select" required>
+                                                                            @foreach ($leaveTypes as $type)
+                                                                                <option value="{{ $type->id }}" {{ (int) $type->id === (int) $streams->leave_type_id ? 'selected' : '' }}>
+                                                                                    {{ $type->name }}
+                                                                                </option>
+                                                                            @endforeach
+                                                                        </select>
+                                                                    </div>
+                                                                    <div class="col-md-4">
+                                                                        <label class="form-label">Start Date <span class="text-danger">*</span></label>
+                                                                        <input type="date" name="start_date" class="form-control edit-start-date" data-request-id="{{ $streams->id }}" value="{{ $streams->start_date }}" required>
+                                                                    </div>
+                                                                    <div class="col-md-4">
+                                                                        <label class="form-label">End Date <span class="text-danger">*</span></label>
+                                                                        <input type="date" name="end_date" class="form-control edit-end-date" data-request-id="{{ $streams->id }}" value="{{ $streams->end_date }}" required>
+                                                                    </div>
+                                                                    <div class="col-md-6">
+                                                                        <div class="form-check mt-2">
+                                                                            <input type="checkbox" class="form-check-input edit-half-day-toggle" id="editHalfDay{{ $streams->id }}" data-request-id="{{ $streams->id }}" name="is_half_day" value="1" {{ $editIsHalfDay ? 'checked' : '' }}>
+                                                                            <label class="form-check-label" for="editHalfDay{{ $streams->id }}">Half Day Leave</label>
+                                                                        </div>
+                                                                    </div>
+                                                                    <div class="col-md-6 edit-half-day-type-wrap-{{ $streams->id }}" style="{{ $editIsHalfDay ? '' : 'display:none;' }}">
+                                                                        <label class="form-label">Half Day Type</label>
+                                                                        <select name="half_day_type" class="form-select">
+                                                                            <option value="first" {{ strtolower((string) $streams->half_day_type) === 'first' ? 'selected' : '' }}>First Half</option>
+                                                                            <option value="second" {{ strtolower((string) $streams->half_day_type) === 'second' ? 'selected' : '' }}>Second Half</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div class="col-md-12">
+                                                                        <label class="form-label">Reason / Note <span class="text-danger">*</span></label>
+                                                                        <textarea name="reason" class="form-control" rows="2" required>{{ $streams->reason }}</textarea>
+                                                                    </div>
+                                                                    <div class="col-md-12">
+                                                                        <label class="form-label">Correction Remarks (Optional, visible to staff)</label>
+                                                                        <input type="text" name="admin_remark" class="form-control" placeholder="e.g., Corrected to Half Day / Changed leave type">
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                            <div class="modal-footer">
+                                                                <button type="submit" class="btn btn-primary">Save Changes</button>
+                                                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                                                            </div>
+                                                        </form>
+                                                    </div>
+                                                </div>
+                                            </div>
                                             <!-- Modal -->
                                             <div class="modal fade" id="viewModal{{ $streams->id }}" tabindex="-1" aria-labelledby="viewModalLabel{{ $streams->id }}" aria-hidden="true">
                                                 <div class="modal-dialog modal-lg">
@@ -246,6 +337,32 @@
     }
     document.addEventListener('DOMContentLoaded', function() {
         capitalizeSelectOptions('employee_id');
+
+        document.querySelectorAll('.edit-half-day-toggle').forEach(function (checkbox) {
+            checkbox.addEventListener('change', function () {
+                const reqId = this.getAttribute('data-request-id');
+                const wrap = document.querySelector('.edit-half-day-type-wrap-' + reqId);
+                const startInput = document.querySelector('.edit-start-date[data-request-id="' + reqId + '"]');
+                const endInput = document.querySelector('.edit-end-date[data-request-id="' + reqId + '"]');
+                if (wrap) {
+                    wrap.style.display = this.checked ? '' : 'none';
+                }
+                if (this.checked && startInput && endInput && startInput.value) {
+                    endInput.value = startInput.value;
+                }
+            });
+        });
+
+        document.querySelectorAll('.edit-start-date').forEach(function (startInput) {
+            startInput.addEventListener('change', function () {
+                const reqId = this.getAttribute('data-request-id');
+                const checkbox = document.querySelector('.edit-half-day-toggle[data-request-id="' + reqId + '"]');
+                const endInput = document.querySelector('.edit-end-date[data-request-id="' + reqId + '"]');
+                if (checkbox && checkbox.checked && endInput) {
+                    endInput.value = this.value;
+                }
+            });
+        });
     });
 </script>
 @endsection

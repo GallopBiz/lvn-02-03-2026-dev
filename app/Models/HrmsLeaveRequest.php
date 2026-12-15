@@ -23,11 +23,18 @@ class HrmsLeaveRequest extends Model
         'is_half_day',
         'half_day_type',
         'cl_days_deducted',
-        'approved_by'
+        'approved_by',
+        'rollback_done',
+        'is_admin_modified',
+        'modified_by',
+        'modified_at',
+        'admin_modification_note',
     ];
 
     protected $casts = [
         'cl_days_deducted' => 'float',
+        'is_admin_modified' => 'boolean',
+        'modified_at' => 'datetime',
     ];
 
     public function employee()

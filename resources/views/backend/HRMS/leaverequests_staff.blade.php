@@ -148,7 +148,20 @@
                                             @endif
                                         </td>
                                         <td>{{ Str::limit($streams->reason, 60) }}</td>
-                                        <td class="uperletter">{{ $streams->status }}</td>
+                                        <td class="uperletter">
+                                            {{ $streams->status }}
+                                            @if($streams->is_admin_modified)
+                                                <div class="mt-1">
+                                                    <span class="badge bg-info text-dark">Modified by Admin</span>
+                                                </div>
+                                                @if(!empty($streams->admin_modification_note))
+                                                    <small class="text-muted d-block" style="font-size: 0.75rem; text-transform: none;">{{ $streams->admin_modification_note }}</small>
+                                                @endif
+                                                @if($streams->modified_at)
+                                                    <small class="text-muted d-block" style="font-size: 0.7rem; text-transform: none;">Updated: {{ $streams->modified_at->format('d-m-Y h:i A') }}</small>
+                                                @endif
+                                            @endif
+                                        </td>
                                         <td>{{ $streams->created_at ? $streams->created_at->format('d-m-Y') : '-' }}</td>
                                         {{-- <td class="d-flex">
                                             @if ($streams->status === 'Pending')
