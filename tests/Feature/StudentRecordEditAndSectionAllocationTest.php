@@ -443,4 +443,77 @@ class StudentRecordEditAndSectionAllocationTest extends TestCase
         $this->artisan('session:allocate-sections 2026_2027 --class=04')
             ->assertExitCode(0);
     }
+
+    public function test_edit_scholar_makes_add_required_fields_optional_while_add_keeps_them_required(): void
+    {
+        $scholarNo = 'SCH_OPT_' . rand(10000, 99999);
+        $this->createdScholarNos[] = $scholarNo;
+
+        $studentId = DB::connection('dynamic')->table('student_registration')->insertGetId([
+            'scholar_no' => $scholarNo,
+            'student_name' => 'Optional Edit Test Student',
+            'class_name' => '05',
+            'section_name' => 'Aryabhatta',
+            'session_name' => '2025_2026',
+            'status' => 'r',
+            'is_archived' => 0,
+            'json_str' => json_encode(['scholar_no' => $scholarNo, 'studentname' => 'Optional Edit Test Student']),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Add Scholar page must keep required fields mandatory
+        $addHtml = $this->withSession(['selectedYear' => '2025_2026', 'db_names' => '2025_2026'])
+            ->get(route('add-student-registrations'))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertMatchesRegularExpression('/name="studentname"[^>]*required/', $addHtml);
+        $this->assertMatchesRegularExpression('/name="application_for"[^>]*required/', $addHtml);
+        $this->assertMatchesRegularExpression('/name="bankName"[^>]*required/', $addHtml);
+
+        // Edit Scholar page must NOT enforce required on form fields or Step1/Step2 mandatory checks
+        $editHtml = $this->withSession(['selectedYear' => '2025_2026', 'db_names' => '2025_2026'])
+            ->get(route('registrationeditlist', $studentId))
+            ->assertOk()
+            ->getContent();
+
+        foreach ([
+            'application_for',
+            'registration_date',
+            'studentname',
+            'student_dob',
+            'nationality',
+            'gender',
+            'religion',
+            'category',
+            'classname',
+            'session_name',
+            'batch',
+            'searchfather',
+            'bankName',
+            'branchName',
+            'account_number',
+            'ifsc_code',
+        ] as $fieldName) {
+            $this->assertDoesNotMatchRegularExpression('/<(?:input|select|textarea)\b[^>]*\bname="' . preg_quote($fieldName, '/') . '"[^>]*\brequired\b/i', $editHtml);
+        }
+
+        $this->assertStringContainsString('Fields are optional when editing an existing scholar', $editHtml);
+        $this->assertStringNotContainsString('missing.push("Bank Name")', $editHtml);
+        $this->assertStringNotContainsString('missing.push("Student Date of Birth")', $editHtml);
+
+        // Submitting edit with all previously required fields left blank succeeds cleanly
+        $this->withSession(['selectedYear' => '2025_2026', 'db_names' => '2025_2026'])
+            ->post('/saveeditregistration', [
+                'id' => $studentId,
+                'scholar_no' => $scholarNo,
+                'remarks' => 'Edited without refilling required fields',
+            ])
+            ->assertRedirect(route('student-registrations'));
+
+        $updated = DB::connection('dynamic')->table('student_registration')->where('id', $studentId)->first();
+        $updatedJson = json_decode($updated->json_str, true);
+        $this->assertSame('Edited without refilling required fields', $updatedJson['remarks'] ?? null);
+    }
 }

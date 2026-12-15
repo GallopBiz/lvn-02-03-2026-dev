@@ -310,10 +310,10 @@
                      <div class="form_section1_div">
                         <div class="row">
                            <div class="col-md-4 form-group mb-3">
-                              <label for="firstName1">Application Type<b class="validation_err">*</b></label>
-                              <select id="application_for" class="form-control" name="application_for" autocomplete="shipping address-level1" required>
+                              <label for="firstName1">Application Type</label>
+                              <select id="application_for" class="form-control" name="application_for" autocomplete="shipping address-level1">
                                  @if(!empty($each_inq->application_for))
-                                                <option>Please Select</option>
+                                                <option value="">Please Select</option>
 
                                                 @foreach(config('global.admission_type') as $each)
                                                 @if($each_inq->application_for == $each)
@@ -323,7 +323,7 @@
                                                 @endif
                                                 @endforeach
                                                 @else
-                                                <option>Please Select</option>
+                                                <option value="">Please Select</option>
                                                 @foreach (config('global.admission_type') as $each)
                                                 <option value="{{$each}}">{{$each}}</option>
                                                 @endforeach
@@ -338,9 +338,9 @@
                               } ?>" />
                            </div>
 						   <div class="col-md-4 form-group mb-3">
-								<label for="registration_date">Registration Date<b class="validation_err">*</b></label>
+								<label for="registration_date">Registration Date</label>
 								<input type="date" name="registration_date" class="form-control" id="registration_date" 
-									   value="{{ !empty($each_inq->registration_date) ? $each_inq->registration_date : date('Y-m-d') }}" required>
+									   value="{{ !empty($each_inq->registration_date) ? $each_inq->registration_date : date('Y-m-d') }}">
 								<span class="registration_date_msg validation_err"></span>
 
 
@@ -355,7 +355,7 @@
                               } ?>" />
                            </div>
                            <!-- <div class="col-md-4 form-group mb-3">
-                              <label for="studentname">Student Name<b class="validation_err">*</b></label>
+                              <label for="studentname">Student Name</label>
                               <input name="student_name" 
                                  class="form-control"
                                  id="studentname"
@@ -365,7 +365,7 @@
                            </div> -->
                            <div class="col-lg-6 form-group mb-3">
 
-                              <label for="studentname">Student Name<b class="validation_err">*</b></label>
+                              <label for="studentname">Student Name</label>
                               <div class="input-group mb-3">
                                  <div class="input-group-prepend">
                                     @php
@@ -377,7 +377,7 @@
                                        <option value="Miss" {{ (strcasecmp($savedStudentPrefix, 'Miss') === 0) ? 'selected' : '' }}>Miss</option>
                                     </select>
                                  </div>
-                                 <input type="text" class="form-control uperletter" id="studentname" placeholder="Enter Student Name" name="studentname" required value="<?php if (!empty($notificationData1['studentname'])) {
+                                 <input type="text" class="form-control uperletter" id="studentname" placeholder="Enter Student Name" name="studentname" value="<?php if (!empty($notificationData1['studentname'])) {
                                                                                                                                                       echo $notificationData1['studentname'];
                                                                                                                                                    } elseif (!empty($each_inq->student_name)) {
                                                                                                                                                       echo $each_inq->student_name;
@@ -387,13 +387,13 @@
                                                                                                                                                                           
                            </div>
                            <div class="col-md-4 form-group mb-3">
-                              <label for="student_dob">Student DOB<b class="validation_err">*</b></label>
-                              <input type="date" name="student_dob" class="form-control" id="student_dob" placeholder="Enter Student DOB" value="{{ $formattedDob }}" required />
+                              <label for="student_dob">Student DOB</label>
+                              <input type="date" name="student_dob" class="form-control" id="student_dob" placeholder="Enter Student DOB" value="{{ $formattedDob }}" />
                               <span class="student_dob_msg validation_err"></span>
                            </div>
                            <div class="col-md-4 form-group mb-3">
-                              <label for="nationality">Nationality<b class="validation_err">*</b></label>
-                              <select id="nationality" class="form-control" name="nationality" required>
+                              <label for="nationality">Nationality</label>
+                              <select id="nationality" class="form-control" name="nationality">
                                  <option value="" disabled {{ empty($savedNationality) ? 'selected' : '' }}>Please select</option>
                                  @foreach($nationalityOptions as $natOption)
                                     <option value="{{ $natOption }}" {{ (strcasecmp($savedNationality, $natOption) === 0 || (strcasecmp($savedNationality, 'INDIA') === 0 && strcasecmp($natOption, 'Indian') === 0)) ? 'selected' : '' }}>{{ $natOption }}</option>
@@ -416,8 +416,8 @@
 
 
                               <div class="col-md-4 form-group mb-3">
-                                 <label for="firstName1">Gender<b class="validation_err">*</b></label>
-                                 <select id="gender" class="form-control" name="gender" required>
+                                 <label for="firstName1">Gender</label>
+                                 <select id="gender" class="form-control" name="gender">
                                      <option value="" disabled selected>Please select</option>
                                      @foreach(config('global.gender') as $each)
                                          <option value="{{$each}}" {{ isset($notificationData1['gender']) && $notificationData1['gender'] == $each ? 'selected' : '' }}>
@@ -440,8 +440,8 @@
                               <span class="student_caste_msg validation_err"></span>
                            </div>
                            <div class="col-md-4 form-group mb-3">
-                              <label for="religion">Religion<b class="validation_err">*</b></label>
-                              <select id="religion" class="form-control" name="religion" required>
+                              <label for="religion">Religion</label>
+                              <select id="religion" class="form-control" name="religion">
                                  <option value="" disabled selected>Please select</option>
                                  @foreach(config('global.religion') as $each)
                                  <option <?php if (!empty($notificationData1['religion'])) {
@@ -454,8 +454,8 @@
                               <span class="religion validation_err"></span>
                            </div>
                            <div class="col-md-4 form-group mb-3">
-                              <label for="category">Category<b class="validation_err">*</b></label>
-                              <select id="category" class="form-control" name="category" required>
+                              <label for="category">Category</label>
+                              <select id="category" class="form-control" name="category">
                                   <option value="" disabled {{ empty($savedCategory) ? 'selected' : '' }}>Please select</option>
                                   @foreach(config('global.cate') as $each)
                                       <option value="{{ $each }}" {{ (strcasecmp($savedCategory, $each) === 0) ? 'selected' : '' }}>
@@ -467,8 +467,8 @@
                            </div>
                 
                            <div class="col-md-4 form-group mb-3">
-                              <label for="classname">Class Name<b class="validation_err">*</b></label>
-                              <select id="classname" class="form-control" name="classname" required>
+                              <label for="classname">Class Name</label>
+                              <select id="classname" class="form-control" name="classname">
                                  <option value="" disabled {{ empty($savedClass) ? 'selected' : '' }}>Please select</option>
                                  @foreach($allClasses as $each)
                                     <option value="{{ $each }}" {{ ((string)$savedClass === (string)$each || (is_numeric($savedClass) && is_numeric($each) && (int)$savedClass === (int)$each) || strcasecmp($savedClass, $each) === 0) ? 'selected' : '' }}>{{ $each }}</option>
@@ -506,8 +506,8 @@
                               <span class="combination_id_msg validation_err"></span>
                            </div>
                            <div class="col-md-4 form-group mb-3">
-                              <label for="session_name">Session Name<b class="validation_err">*</b></label>
-                              <select id="session_name" class="form-control" name="session_name" required>
+                              <label for="session_name">Session Name</label>
+                              <select id="session_name" class="form-control" name="session_name">
                                  <option value="" disabled {{ empty($savedSession) ? 'selected' : '' }}>Please select</option>
                                  @foreach($sessionList as $eachSession)
                                     <option value="{{ $eachSession }}" {{ ($savedSession === $eachSession) ? 'selected' : '' }}>{{ $eachSession }}</option>
@@ -516,8 +516,8 @@
                               <span class="session_name_msg validation_err"></span>
                            </div>
                            <div class="col-md-4 form-group mb-3">
-                              <label for="batch">Batch Name<b class="validation_err">*</b></label>
-                              <select name="batch" id="batch" class="form-control" required>
+                              <label for="batch">Batch Name</label>
+                              <select name="batch" id="batch" class="form-control">
                                  <option value="select" disabled {{ empty($savedBatch) || $savedBatch === 'select' ? 'selected' : '' }}> - Year - </option>
                                  @foreach($batchList as $b)
                                     <option value="{{ $b }}" {{ ($savedBatch === $b) ? 'selected' : '' }}>{{ $b }}</option>
@@ -630,7 +630,7 @@
                                                 <label for="formidsearch">Enquiry No Search (By - Father Name)</label>
                                                 <input class="form-control uperletter" id="searchfather" placeholder="" name="searchfather"  value="<?php if (!empty($notificationData1['searchfather'])) {
                                                                                                                                        echo $notificationData1['searchfather'];
-                                                                                                                                    } ?>" required />
+                                                                                                                                    } ?>" />
                                                 <span class="validation_err"></span><span class="error_msg validation_err"></span>
                                                 <span class="error_msg3 validation_err3"></span>
                                             </div>
@@ -1316,37 +1316,37 @@
                                                                                                                                                                   echo $notificationData1['guardian_relation'];
                                                                                                                                                                } ?>">
                         </div>
-                        <h4>Student Bank Details<b class="validation_err">*</b></h4>
+                        <h4>Student Bank Details</h4>
 
 
                                 <div class="col-md-4 form-group mb-3">
-                                    <label for="siblings_school">Bank Name<b class="validation_err">*</b></label>
+                                    <label for="siblings_school">Bank Name</label>
                                     <input class="form-control date4 uperletter" id="picker2-" type="text" placeholder="Enter name" name="bankName" value="<?php if (!empty($notificationData1['bankName'])) {
                                                                                                                                                                   echo $notificationData1['bankName'];
-                                                                                                                                                               } ?>" required>
+                                                                                                                                                               } ?>">
                                 </div>
 
                                 <div class="col-md-4 form-group mb-3">
-                                    <label for="siblings_school">Branch Name<b class="validation_err">*</b></label>
+                                    <label for="siblings_school">Branch Name</label>
                                     <input class="form-control date4 uperletter" id="picker2-" type="text" placeholder="Enter Branch" name="branchName" value="<?php if (!empty($notificationData1['branchName'])) {
                                                                                                                                                                   echo $notificationData1['branchName'];
-                                                                                                                                                               } ?>" required>
+                                                                                                                                                               } ?>">
                                 </div>
 
 
                                 <div class="col-md-4 form-group mb-3">
-                                    <label for="siblings_school">Account Number<b class="validation_err">*</b></label>
+                                    <label for="siblings_school">Account Number</label>
                                     <input class="form-control date4" id="picker2-" type="text" placeholder="Enter Accont Number" name="account_number" value="<?php if (!empty($notificationData1['account_number'])) {
                                                                                                                                                                   echo $notificationData1['account_number'];
-                                                                                                                                                               } ?>"  required>
+                                                                                                                                                               } ?>">
                                 </div>
 
 
                                 <div class="col-md-4 form-group mb-3">
-                                    <label for="siblings_school">IFSC Code<b class="validation_err">*</b></label>
+                                    <label for="siblings_school">IFSC Code</label>
                                     <input class="form-control date4 uperletter" id="picker2-" type="text" placeholder="Enter IFSC Code" name="ifsc_code"  value="<?php if (!empty($notificationData1['ifsc_code'])) {
                                                                                                                                                                   echo $notificationData1['ifsc_code'];
-                                                                                                                                                               } ?>" required>
+                                                                                                                                                               } ?>">
                                 </div>
                      </div>
                      <span class="allinput_msg validation_err"></span>
@@ -1508,123 +1508,8 @@
       var missing = [];
       var firstInvalid = null;
 
-      var application_for = $('select[name="application_for"]').val();
-      if (!application_for || application_for === '' || application_for === 'Please Select') {
-         $('.application_for_msg').text("This field is required*");
-         missing.push("Application Type");
-         if (!firstInvalid) firstInvalid = $('select[name="application_for"]');
-      } else {
-         $('.application_for_msg').text("");
-      }
-
-      var registration_date = $('input[name="registration_date"]').val();
-      if (!registration_date || registration_date.trim() === '') {
-         $('.registration_date_msg').text("This field is required*");
-         missing.push("Registration Date");
-         if (!firstInvalid) firstInvalid = $('input[name="registration_date"]');
-      } else {
-         $('.registration_date_msg').text("");
-      }
-
-      var student_name = $('input[name="studentname"]').val() || $('input[name="student_name"]').val() || '';
-      student_name = $.trim(student_name);
-      if (!student_name) {
-         $('.student_name_msg').text("This field is required*");
-         missing.push("Student Name");
-         if (!firstInvalid) firstInvalid = $('input[name="studentname"]');
-      } else {
-         $('.student_name_msg').text("");
-      }
-
-      var student_dob = $('input[name="student_dob"]').val() || '';
-      student_dob = $.trim(student_dob);
-      if (!student_dob) {
-         $('.student_dob_msg').text("This field is required*");
-         missing.push("Student Date of Birth");
-         if (!firstInvalid) firstInvalid = $('input[name="student_dob"]');
-      } else {
-         $('.student_dob_msg').text("");
-      }
-
-      var nationality = $('select[name="nationality"], input[name="nationality"]').val() || '';
-      nationality = $.trim(nationality);
-      if (!nationality || nationality === '' || nationality === 'select' || nationality === 'Please select') {
-         $('.nationality_msg').text("This field is required*");
-         missing.push("Nationality");
-         if (!firstInvalid) firstInvalid = $('select[name="nationality"]');
-      } else {
-         $('.nationality_msg').text("");
-      }
-
-      var gender = $('select[name="gender"]').val() || '';
-      gender = $.trim(gender);
-      if (!gender || gender === '' || gender === 'select' || gender === 'Please select') {
-         $('.gender_msg').text("This field is required*");
-         missing.push("Gender");
-         if (!firstInvalid) firstInvalid = $('select[name="gender"]');
-      } else {
-         $('.gender_msg').text("");
-      }
-
-      // Note: Caste is optional, so student_caste is not required
-
-      var religion = $('select[name="religion"]').val() || '';
-      religion = $.trim(religion);
-      if (!religion || religion === '' || religion === 'select' || religion === 'Please select') {
-         $('.religion_msg').text("This field is required*");
-         missing.push("Religion");
-         if (!firstInvalid) firstInvalid = $('select[name="religion"]');
-      } else {
-         $('.religion_msg').text("");
-      }
-
-      var category = $('select[name="category"]').val() || '';
-      category = $.trim(category);
-      if (!category || category === '' || category === 'select' || category === 'Please select') {
-         $('.category_msg').text("This field is required*");
-         missing.push("Category");
-         if (!firstInvalid) firstInvalid = $('select[name="category"]');
-      } else {
-         $('.category_msg').text("");
-      }
-
-      var classname = $('select[name="classname"]').val() || $('#sibling_class_second').val() || '';
-      classname = $.trim(classname);
-      if (!classname || classname === '' || classname === 'select' || classname === 'Please select') {
-         $('.classname_msg').text("This field is required*");
-         missing.push("Class Name");
-         if (!firstInvalid) firstInvalid = $('select[name="classname"]');
-      } else {
-         $('.classname_msg').text("");
-      }
-
-      if (classname === '11' || classname === '12') {
-         $('.stream_id_msg').text("");
-         $('.combination_id_msg').text("");
-      } else {
-         $('.stream_id_msg').text("");
-         $('.combination_id_msg').text("");
-      }
-
-      var session_name = $('[name="session_name"]').val() || '';
-      session_name = $.trim(session_name);
-      if (!session_name || session_name === '' || session_name === 'select' || session_name === 'Please select') {
-         $('.session_name_msg').text("This field is required*");
-         missing.push("Session Name");
-         if (!firstInvalid) firstInvalid = $('[name="session_name"]');
-      } else {
-         $('.session_name_msg').text("");
-      }
-
-      var batch = $('select[name="batch"]').val() || '';
-      batch = $.trim(batch);
-      if (!batch || batch === '' || batch === 'select' || batch === ' - Year - ') {
-         $('.batch_msg').text("This field is required*");
-         missing.push("Batch Name");
-         if (!firstInvalid) firstInvalid = $('select[name="batch"]');
-      } else {
-         $('.batch_msg').text("");
-      }
+      // Fields are optional when editing an existing scholar; clear any validation labels
+      $('.application_for_msg, .registration_date_msg, .student_name_msg, .student_dob_msg, .nationality_msg, .gender_msg, .religion_msg, .category_msg, .classname_msg, .stream_id_msg, .combination_id_msg, .session_name_msg, .batch_msg').text("");
 
       var sssmVal = $('#sssmid').val();
       if (sssmVal && sssmVal.trim() !== '') {
@@ -1662,37 +1547,10 @@
    }
 
    function validateStep2() {
-      var missing = [];
-      var firstInvalid = null;
-
-      var bankName = $('input[name="bankName"]').val();
-      if (!bankName || bankName.trim() === '') {
-         missing.push("Bank Name");
-         if (!firstInvalid) firstInvalid = $('input[name="bankName"]');
-      }
-
-      var branchName = $('input[name="branchName"]').val();
-      if (!branchName || branchName.trim() === '') {
-         missing.push("Branch Name");
-         if (!firstInvalid) firstInvalid = $('input[name="branchName"]');
-      }
-
-      var accNo = $('input[name="account_number"]').val();
-      if (!accNo || accNo.trim() === '') {
-         missing.push("Account Number");
-         if (!firstInvalid) firstInvalid = $('input[name="account_number"]');
-      }
-
-      var ifsc = $('input[name="ifsc_code"]').val();
-      if (!ifsc || ifsc.trim() === '') {
-         missing.push("IFSC Code");
-         if (!firstInvalid) firstInvalid = $('input[name="ifsc_code"]');
-      }
-
       return {
-         isValid: missing.length === 0,
-         missing: missing,
-         firstInvalid: firstInvalid
+         isValid: true,
+         missing: [],
+         firstInvalid: null
       };
    }
 
@@ -2120,7 +1978,7 @@
    function check() {
       var mobile = document.getElementById('phonenumber');
       var message = document.getElementById('validation_err');
-      if (mobile.value.length != 10) {
+      if (mobile.value.length > 0 && mobile.value.length != 10) {
          message.innerHTML = "required 10 digits, match requested format!"
       } else {
          message.innerHTML = "";
@@ -2130,7 +1988,7 @@
    function check2() {
       var mobile = document.getElementById('fathermobile');
       var message2 = document.getElementById('validation_err2');
-      if (mobile.value.length != 10) {
+      if (mobile.value.length > 0 && mobile.value.length != 10) {
          message2.innerHTML = "required 10 digits, match requested format!"
       } else {
          message2.innerHTML = "";
@@ -2140,7 +1998,7 @@
    function check3() {
       var mobile = document.getElementById('mothermobile');
       var message3 = document.getElementById('validation_err3');
-      if (mobile.value.length != 10) {
+      if (mobile.value.length > 0 && mobile.value.length != 10) {
          message3.innerHTML = "required 10 digits, match requested format!"
       } else {
          message3.innerHTML = "";
@@ -2150,7 +2008,7 @@
    function check4() {
       var mobile = document.getElementById('guardianmobile');
       var message4 = document.getElementById('validation_err4');
-      if (mobile.value.length != 10) {
+      if (mobile.value.length > 0 && mobile.value.length != 10) {
          message4.innerHTML = "required 10 digits, match requested format!"
       } else {
          message4.innerHTML = "";
@@ -2160,7 +2018,7 @@
    function check5() {
       var mobile = document.getElementById('localmobile');
       var message5 = document.getElementById('validation_err5');
-      if (mobile.value.length != 10) {
+      if (mobile.value.length > 0 && mobile.value.length != 10) {
          message5.innerHTML = "required 10 digits, match requested format!"
       } else {
          message5.innerHTML = "";
@@ -2170,7 +2028,7 @@
    function check6() {
       var mobile = document.getElementById('phoneno');
       var message6 = document.getElementById('validation_err6');
-      if (mobile.value.length != 10) {
+      if (mobile.value.length > 0 && mobile.value.length != 10) {
          message6.innerHTML = "required 10 digits, match requested format!"
       } else {
          message6.innerHTML = "";
