@@ -105,21 +105,21 @@
   .field-label {
     font-weight: bold;
     white-space: nowrap;
-    font-size: 8pt;
+    font-size: 9.5pt;
   }
 
   .field-value {
     font-weight: bold;
-    font-size: 10pt;
+    font-size: 11.5pt;
   }
 
   .room-box {
     display: inline-block;
     border: 2px solid black;
-    padding: 0.5mm 3mm;
+    padding: 1mm 4mm;
     font-weight: bold;
-    font-size: 11pt;
-    min-width: 10mm;
+    font-size: 12pt;
+    min-width: 13mm;
     text-align: center;
   }
 
@@ -143,9 +143,10 @@
 
   .inst-box {
     border: 1px solid black;
-    padding: 0.5mm 2.5mm;
-    font-size: 7.5pt;
-    min-width: 8mm;
+    padding: 1mm 3mm;
+    font-size: 9pt;
+    font-weight: bold;
+    min-width: 10mm;
     text-align: center;
   }
 
@@ -158,7 +159,7 @@
   }
 
   .sig-item {
-    font-size: 6.5pt;
+    font-size: 8pt;
     font-weight: bold;
     text-align: center;
   }
@@ -220,10 +221,10 @@
             <div class="installments-row">
                 <span class="field-label">Installments paid -</span>
                 <div class="inst-boxes">
-                    <div class="inst-box">1<sup style="font-size:5pt">st</sup></div>
-                    <div class="inst-box">2<sup style="font-size:5pt">nd</sup></div>
-                    <div class="inst-box">3<sup style="font-size:5pt">rd</sup></div>
-                    <div class="inst-box">4<sup style="font-size:5pt">th</sup></div>
+                    <div class="inst-box">I</div>
+                    <div class="inst-box">II</div>
+                    <div class="inst-box">III</div>
+                    <div class="inst-box">IV</div>
                 </div>
             </div>
         </div>
