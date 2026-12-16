@@ -144,6 +144,73 @@
 
                 <div class="card text-start">
                     <div class="card-body">
+                        @php
+                            $monthNames = [
+                                1 => 'January',
+                                2 => 'February',
+                                3 => 'March',
+                                4 => 'April',
+                                5 => 'May',
+                                6 => 'June',
+                                7 => 'July',
+                                8 => 'August',
+                                9 => 'September',
+                                10 => 'October',
+                                11 => 'November',
+                                12 => 'December',
+                            ];
+                            $selectedMonth = $selectedMonth ?? null;
+                            $selectedYear = $selectedYear ?? null;
+                            $availableYears = $availableYears ?? [date('Y')];
+                            $baseFilterUrl = $selectedHoliday
+                                ? url('view-holidays/' . $selectedHoliday->HolidayID)
+                                : route('holidays');
+                            $filterQueryParams = array_filter([
+                                'month' => $selectedMonth,
+                                'year' => $selectedYear,
+                            ], fn($v) => $v !== null && $v !== '');
+                            $filterQueryString = http_build_query($filterQueryParams);
+                        @endphp
+
+                        <form method="GET" action="{{ $baseFilterUrl }}" class="row align-items-end mb-3 g-2">
+                            <div class="col-md-3 col-sm-6 form-group mb-2">
+                                <label for="filter_month" class="font-weight-bold mb-1">Filter by Month</label>
+                                <select name="month" id="filter_month" class="form-control" onchange="this.form.submit()">
+                                    <option value="">All Months</option>
+                                    @foreach ($monthNames as $monthNum => $monthLabel)
+                                        <option value="{{ $monthNum }}" {{ (string) $selectedMonth === (string) $monthNum ? 'selected' : '' }}>
+                                            {{ $monthLabel }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+
+                            <div class="col-md-2 col-sm-6 form-group mb-2">
+                                <label for="filter_year" class="font-weight-bold mb-1">Year</label>
+                                <select name="year" id="filter_year" class="form-control" onchange="this.form.submit()">
+                                    <option value="">All Years</option>
+                                    @foreach ($availableYears as $yr)
+                                        <option value="{{ $yr }}" {{ (string) $selectedYear === (string) $yr ? 'selected' : '' }}>
+                                            {{ $yr }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+
+                            <div class="col-md-4 col-sm-12 form-group mb-2 d-flex align-items-center gap-2">
+                                <button type="submit" class="btn btn-primary me-2">Filter</button>
+                                @if ($selectedMonth !== null || $selectedYear !== null)
+                                    <a href="{{ $baseFilterUrl }}" class="btn btn-outline-secondary me-2">Reset</a>
+                                @endif
+                            </div>
+
+                            <div class="col-md-3 col-sm-12 form-group mb-2 text-md-end">
+                                <span class="badge bg-light text-dark border px-3 py-2">
+                                    Total: {{ !empty($stream) ? count($stream) : 0 }} Holiday(s)
+                                </span>
+                            </div>
+                        </form>
+
                         <div class="table-responsive">
                             <table class="display table table-striped table-bordered" id="deafult_ordering_table_wrapper"
                                 style="width: 100%">
@@ -163,7 +230,7 @@
                                 <tbody>
 
 
-                                    @if (!empty($stream))
+                                    @if (!empty($stream) && count($stream) > 0)
                                         @foreach ($stream as $streams)
                                             <tr>
                                                 <td>{{ ++$i }}</td>
@@ -185,7 +252,7 @@
                                                 <td>{{ $streams->HolidayDescription }}</td>
                                                 <td class='d-flex'>
                                                     <a class="btn btn-primary m-1"
-                                                        href="{{ url('view-holidays') . '/' . $streams->HolidayID }}">Edit</a>
+                                                        href="{{ url('view-holidays') . '/' . $streams->HolidayID . ($filterQueryString ? '?' . $filterQueryString : '') }}">Edit</a>
                                                     <!-- <form id="deleteForm" method="post" action="{{ url('delete-holidays') }}">
                                         @csrf
                                         <input type="hidden" name="table_name" value="streams">
