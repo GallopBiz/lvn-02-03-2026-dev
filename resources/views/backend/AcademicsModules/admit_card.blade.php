@@ -65,14 +65,14 @@
         }
 
         .admit-card.bulk-card {
-            height: 86mm;
-            padding: 8px 10px;
+            height: 90mm;
+            padding: 10px 12px;
         }
 
         .admit-card.single-card {
-            width: 50%;
-            height: 86mm;
-            padding: 8px 10px;
+            width: 52%;
+            height: 90mm;
+            padding: 10px 12px;
             margin: 0 auto;
         }
 
@@ -169,19 +169,19 @@
         .bulk-card .school-logo,
         .single-card .school-logo { width: 82%; max-width: 330px; }
         .bulk-card .exam-title,
-        .single-card .exam-title { font-size: 13px; }
+        .single-card .exam-title { font-size: 15px; }
         .bulk-card .sub-title,
-        .single-card .sub-title { font-size: 15px; margin-bottom: 7px; }
+        .single-card .sub-title { font-size: 17px; margin-bottom: 7px; }
         .bulk-card .details p,
-        .single-card .details p { font-size: 13px; margin: 5px 0; }
+        .single-card .details p { font-size: 15px; margin: 5px 0; }
         .bulk-card .room-box,
-        .single-card .room-box { font-size: 16px; min-width: 54px; padding: 2px 8px; }
+        .single-card .room-box { font-size: 18px; min-width: 60px; padding: 3px 10px; }
         .bulk-card .installment-row,
-        .single-card .installment-row { font-size: 12px; margin-top: 8px; }
+        .single-card .installment-row { font-size: 14px; margin-top: 8px; }
         .bulk-card .installment-grid td,
-        .single-card .installment-grid td { width: 36px; height: 24px; font-size: 12px; }
+        .single-card .installment-grid td { width: 42px; height: 28px; font-size: 14px; }
         .bulk-card .sign-row,
-        .single-card .sign-row { margin-top: 28px; font-size: 11px; }
+        .single-card .sign-row { margin-top: 24px; font-size: 13px; }
 
         @media print {
             .page-break {
@@ -231,10 +231,10 @@
                         <span>Installments paid -</span>
                         <table class="installment-grid">
                             <tr>
-                                <td>1<sup>st</sup></td>
-                                <td>2<sup>nd</sup></td>
-                                <td>3<sup>rd</sup></td>
-                                <td>4<sup>th</sup></td>
+                                <td>I</td>
+                                <td>II</td>
+                                <td>III</td>
+                                <td>IV</td>
                             </tr>
                         </table>
                     </div>
@@ -272,10 +272,10 @@
                                                 <span>Installments paid -</span>
                                                 <table class="installment-grid">
                                                     <tr>
-                                                        <td>1<sup>st</sup></td>
-                                                        <td>2<sup>nd</sup></td>
-                                                        <td>3<sup>rd</sup></td>
-                                                        <td>4<sup>th</sup></td>
+                                                        <td>I</td>
+                                                        <td>II</td>
+                                                        <td>III</td>
+                                                        <td>IV</td>
                                                     </tr>
                                                 </table>
                                             </div>

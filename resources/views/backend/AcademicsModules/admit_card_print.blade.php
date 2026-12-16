@@ -21,7 +21,7 @@
     @media print {
         @page {
             size: A4 landscape;
-            margin: 16.5mm !important;
+            margin: 16.5mm;
         }
 
         *, *:before, *:after {
@@ -88,8 +88,8 @@
 
         .page {
             width: 264mm !important;
-            height: 177mm !important;
-            max-height: 177mm !important;
+            height: calc(100vh - 0.5mm) !important;
+            max-height: calc(100vh - 0.5mm) !important;
             box-sizing: border-box !important;
             page-break-after: always !important;
             break-after: page !important;
@@ -99,9 +99,9 @@
             padding: 0 !important;
             overflow: hidden !important;
             display: grid !important;
-            grid-template-columns: 105.5mm 105.5mm !important;
-            grid-template-rows: 80mm 80mm !important;
-            gap: 17mm 53mm !important;
+            grid-template-columns: 112mm 112mm !important;
+            grid-template-rows: 78mm 78mm !important;
+            gap: 14mm 36mm !important;
             justify-content: center !important;
             align-content: center !important;
         }
@@ -158,7 +158,8 @@ function printAdmitCardPages() {
         '@page { size: A4 landscape; margin: 16.5mm; }' +
         '*, *:before, *:after { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
         'html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; width: 100% !important; }' +
-        '.page { width: 264mm !important; height: 177mm !important; max-height: 177mm !important; margin: 0 auto !important; padding: 0 !important; page-break-after: always !important; break-after: page !important; page-break-inside: avoid !important; break-inside: avoid !important; box-shadow: none !important; overflow: hidden !important; display: grid !important; grid-template-columns: 105.5mm 105.5mm !important; grid-template-rows: 80mm 80mm !important; gap: 17mm 53mm !important; justify-content: center !important; align-content: center !important; }' +
+        '.page { width: 264mm !important; height: calc(100vh - 0.5mm) !important; max-height: calc(100vh - 0.5mm) !important; margin: 0 auto !important; padding: 0 !important; page-break-after: always !important; break-after: page !important; page-break-inside: avoid !important; break-inside: avoid !important; box-shadow: none !important; overflow: hidden !important; display: grid !important; grid-template-columns: 112mm 112mm !important; grid-template-rows: 78mm 78mm !important; gap: 14mm 36mm !important; justify-content: center !important; align-content: center !important; }' +
+        '.page:last-child { page-break-after: auto !important; break-after: auto !important; }' +
         '.page.single-page { display: flex !important; align-items: center !important; justify-content: center !important; }' +
         '.page:last-child { page-break-after: auto !important; break-after: auto !important; }' +
         '.page-break { display: none !important; }' +
