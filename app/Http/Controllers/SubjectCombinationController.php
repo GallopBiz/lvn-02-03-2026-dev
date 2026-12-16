@@ -20,11 +20,12 @@ class SubjectCombinationController extends Controller
         $stream = SubjectCombination::where('is_delete', 0)->get();
         $studentclasses = Classname::select('id','class_name')->where('is_delete', 0)->distinct()->get();
         $subjects = Subject::where('is_delete', 0)->get();
+        $academicSubjects = Subject::where('is_delete', 0)->where('subject_type', 'Academic')->orderBy('subject_name')->get();
         $nonAcademicSubjects = Subject::where('is_delete', 0)->where('subject_type', 'Non Academic')->get();
         $skilledSubjects = Subject::where('is_delete', 0)->where('subject_type', 'Skilled')->get();
         $streamlist = Stream::where('is_delete', 0)->distinct()->get();
         $combinations = SubjectCombination::with(['class', 'subjects'])->where('is_delete', 0)->get();
-        return view('backend.AcademicsModules.subjectcombination', compact('combinations','stream', 'streamlist', 'studentclasses', 'subjects', 'nonAcademicSubjects', 'skilledSubjects'));
+        return view('backend.AcademicsModules.subjectcombination', compact('combinations','stream', 'streamlist', 'studentclasses', 'subjects', 'academicSubjects', 'nonAcademicSubjects', 'skilledSubjects'));
     }
 
     public function create(Request $request)
@@ -43,17 +44,29 @@ class SubjectCombinationController extends Controller
     {
         $studentclasses = Classname::select('id','class_name')->where('is_delete', 0)->distinct()->get();
         $subjects = Subject::where('is_delete', 0)->get();
+        $academicSubjects = Subject::where('is_delete', 0)->where('subject_type', 'Academic')->orderBy('subject_name')->get();
         $nonAcademicSubjects = Subject::where('is_delete', 0)->where('subject_type', 'Non Academic')->get();
         $skilledSubjects = Subject::where('is_delete', 0)->where('subject_type', 'Skilled')->get();
         $streamlist = Stream::select(['id','streams'])->distinct()->get();
         $single_combinations = SubjectCombination::with(['class', 'subjects'])->whereId($id)->first();
         //dd($single_combinations);
-        return view('backend.AcademicsModules.subjectcombination', compact('single_combinations','studentclasses','streamlist', 'subjects', 'nonAcademicSubjects', 'skilledSubjects'));
+        return view('backend.AcademicsModules.subjectcombination', compact('single_combinations','studentclasses','streamlist', 'subjects', 'academicSubjects', 'nonAcademicSubjects', 'skilledSubjects'));
     }
 
     public function fetchSubjects(Request $request)
     {
-        $classId = (array)$request->input('class_id', []);
+        $classId = array_values(array_filter(array_map('intval', (array) $request->input('class_id', []))));
+        if (!empty($classId)) {
+            $selectedClassNames = Classname::whereIn('id', $classId)->pluck('class_name')->filter()->unique()->all();
+            if (!empty($selectedClassNames)) {
+                $siblingIds = Classname::whereIn('class_name', $selectedClassNames)
+                    ->where('is_delete', 0)
+                    ->pluck('id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+                $classId = array_values(array_unique(array_merge($classId, $siblingIds)));
+            }
+        }
         $streamId = $request->input('stream_id');
         $query = ClassSubject::whereIn('class_id', $classId);
         if (!empty($streamId)) {
@@ -70,6 +83,11 @@ class SubjectCombinationController extends Controller
             ->get()
             ->groupBy('subject_type');
 
+        $allAcademicSubjects = Subject::where('is_delete', 0)
+            ->where('subject_type', 'Academic')
+            ->orderBy('subject_name')
+            ->get();
+
         $nonAcademicSubjects = Subject::where('is_delete', 0)
             ->where('subject_type', 'Non Academic')
             ->get();
@@ -85,6 +103,7 @@ class SubjectCombinationController extends Controller
 
         return response()->json([
             'academic' => $subjects->get('Academic', []),
+            'all_academic' => $allAcademicSubjects,
             'non_academic' => $nonAcademicSubjects,
             'skilled' => $skilled,
             'optional' => $subjects->get('Optional', []),
@@ -95,10 +114,10 @@ class SubjectCombinationController extends Controller
     public function store(Request $request)
     {
         //dd($request);
-        $academicSubjects = json_decode($request->input('academic_subjects'), true);
-        $nonAcademicSubjects = json_decode($request->input('non_academic_subjects'), true);
-        $skilledSubjects = json_decode($request->input('skilled_subjects'), true);
-        $optionalSubjects = json_decode($request->input('optional_subjects'), true);
+        $academicSubjects = json_decode($request->input('academic_subjects'), true) ?: [];
+        $nonAcademicSubjects = json_decode($request->input('non_academic_subjects'), true) ?: [];
+        $skilledSubjects = json_decode($request->input('skilled_subjects'), true) ?: [];
+        $optionalSubjects = json_decode($request->input('optional_subjects'), true) ?: [];
         $allSubjects = [];
 
         foreach ($academicSubjects as $subject) {
@@ -130,7 +149,7 @@ class SubjectCombinationController extends Controller
 
                 return response()->json(['error' => "Subject combination not found"]);
             }
-            $classIdString = implode(',', $request->classes);
+            $classIdString = implode(',', (array) ($request->classes ?? []));
             $subjectCombination->update([
                 'combination_name' => $request->input('combination_name'),
                 'class_id' => $classIdString,
@@ -144,7 +163,7 @@ class SubjectCombinationController extends Controller
             if (!empty($existingCombination)) {
                 return response()->json(['error' => 'A combination with the subjects already exists.'], 422);
             }
-            $classIdString = implode(',', $request->classes);
+            $classIdString = implode(',', (array) ($request->classes ?? []));
             $newSubjectCombination = new SubjectCombination([
                 'combination_name' => $request->input('combination_name'),
                 'class_id' => $classIdString,

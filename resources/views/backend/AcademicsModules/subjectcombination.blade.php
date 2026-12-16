@@ -76,6 +76,26 @@ $i = 0;
                                 <div class="col-md-3">
                                     <div class="col-md-12 form-group mb-3">
                                         <h4>Academic Subjects :-</h4>
+                                        <div class="col-md-7 form-group mb-3">
+                                            <label for="selected_academic_subject_add">Add Academic Subject</label>
+                                            <div class="d-flex align-items-center">
+                                                <select id="selected_academic_subject_add" class="form-control uperletter" name="academic_subject_add">
+                                                    <option value="">--Please Select--</option>
+                                                    @if(!empty($academicSubjects))
+                                                        @foreach ($academicSubjects as $academic)
+                                                            <option value="{{ $academic->id }}">{{ $academic->subject_name }}</option>
+                                                        @endforeach
+                                                    @endif
+                                                </select>
+                                                <div class="ms-2">
+                                                    <button type="button" id="loadAcademicSubjectsButton" class="btn btn-primary" title="Add Academic Subject">
+                                                        <svg style="filter: invert(100%);" xmlns="http://www.w3.org/2000/svg" height="1em" viewBox="0 0 320 512">
+                                                            <path d="M137.4 374.6c12.5 12.5 32.8 12.5 45.3 0l128-128c9.2-9.2 11.9-22.9 6.9-34.9s-16.6-19.8-29.6-19.8L32 192c-12.9 0-24.6 7.8-29.6 19.8s-2.2 25.7 6.9 34.9l128 128z" />
+                                                        </svg>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
                                     <div class="table-responsive col-md-12">
                                         <table class="display table table-striped table-bordered"
@@ -553,6 +573,14 @@ $i = 0;
     }
 
     $(document).ready(function() {
+        // Academic Subjects: add on change or on button click
+        $(document).on('change', '#selected_academic_subject_add', function () {
+            addSubjectToList('selected_academic_subject_add', 'selected_academic_subjects');
+        });
+        $(document).on('click', '#loadAcademicSubjectsButton', function () {
+            addSubjectToList('selected_academic_subject_add', 'selected_academic_subjects');
+        });
+
         // Non Academic: add on change or on button click
         $(document).on('change', '#selected_non_academic_subjects', function () {
             addSubjectToList('selected_non_academic_subjects', 'selected_non_academic_subjects_list');
@@ -606,6 +634,15 @@ $i = 0;
             });
             //$('#selected_academic_subjects').html(rows);
 
+            // Populate academic dropdown on edit load
+            if (Array.isArray(data.all_academic) && data.all_academic.length) {
+                let academicOptions = `<option value="">--Please Select--</option>`;
+                data.all_academic.forEach(function(subject) {
+                    academicOptions += `<option value="${subject.id}">${subject.subject_name}</option>`;
+                });
+                $('#selected_academic_subject_add').html(academicOptions);
+            }
+
             // Populate non-academic dropdown
             let nonAcademicOptions = `<option value="">--Please Select--</option>`;
             data.non_academic.forEach(function(subject) {
@@ -634,24 +671,78 @@ $i = 0;
             @if(empty($single_combinations))
                 resetFieldsData();
             @endif
-            // Populate academic subjects
-            let rows = '';
-            let srn = 1;
-            data.academic.forEach(function(subject) {
-                rows += `
-                    <tr>
+            // Populate academic dropdown (all active Academic subjects remain selectable)
+            const academicDropdownSource = (Array.isArray(data.all_academic) && data.all_academic.length)
+                ? data.all_academic
+                : (Array.isArray(data.academic) ? data.academic : []);
+            if (academicDropdownSource.length) {
+                let academicOptions = `<option value="">--Please Select--</option>`;
+                academicDropdownSource.forEach(function(subject) {
+                    academicOptions += `<option value="${subject.id}">${subject.subject_name}</option>`;
+                });
+                $('#selected_academic_subject_add').html(academicOptions);
+            }
+
+            const isEditingExisting = {{ !empty($single_combinations) ? 'true' : 'false' }};
+            const academicTbody = document.getElementById('selected_academic_subjects');
+            const existingAcademicIds = new Set();
+            let maxOrder = 0;
+
+            if (isEditingExisting && academicTbody && academicTbody.children.length > 0) {
+                academicTbody.querySelectorAll('td[data-id]').forEach(function(td) {
+                    existingAcademicIds.add(String(td.getAttribute('data-id')));
+                });
+                document.querySelectorAll("input[name='order']").forEach(function(input) {
+                    const val = parseInt(input.value, 10);
+                    if (!isNaN(val) && val > maxOrder) maxOrder = val;
+                });
+
+                let srn = academicTbody.children.length + 1;
+                (data.academic || []).forEach(function(subject) {
+                    if (existingAcademicIds.has(String(subject.id))) {
+                        return;
+                    }
+                    maxOrder += 1;
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
                         <td>${srn}</td>
                         <td data-id="${subject.id}">${subject.subject_name}</td>
-                        <td><input name="order" class="form-control" type="number"/></td>
+                        <td><input name="order" class="form-control" type="number" value="${maxOrder}"/></td>
                         <td class='d-flex'>
                             <a class="btn btn-raised ripple btn-danger m-1" href="#" onclick="deleteSelectedSubject(event)">Delete</a>
                         </td>
-                    </tr>
+                    `;
+                    academicTbody.appendChild(tr);
+                    srn += 1;
+                });
+            } else {
+                // Create mode: populate academic subjects cleanly
+                let rows = '';
+                let srn = 1;
+                (data.academic || []).forEach(function(subject) {
+                    rows += `
+                        <tr>
+                            <td>${srn}</td>
+                            <td data-id="${subject.id}">${subject.subject_name}</td>
+                            <td><input name="order" class="form-control" type="number" value="${srn}"/></td>
+                            <td class='d-flex'>
+                                <a class="btn btn-raised ripple btn-danger m-1" href="#" onclick="deleteSelectedSubject(event)">Delete</a>
+                            </td>
+                        </tr>
+                    `;
+                    srn += 1;
+                });
+                $('#selected_academic_subjects').html(rows);
+            }
 
-                `;
-                srn += 1;
-            });
-            $('#selected_academic_subjects').html(rows);
+            // Populate academic dropdown on edit load
+            if (Array.isArray(data.all_academic) && data.all_academic.length) {
+                let academicOptions = `<option value="">--Please Select--</option>`;
+                data.all_academic.forEach(function(subject) {
+                    academicOptions += `<option value="${subject.id}">${subject.subject_name}</option>`;
+                });
+                $('#selected_academic_subject_add').html(academicOptions);
+            }
 
             // Populate non-academic dropdown
             let nonAcademicOptions = `<option value="">--Please Select--</option>`;
