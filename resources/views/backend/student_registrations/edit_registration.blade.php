@@ -285,6 +285,15 @@
          $casteList = array_values($casteList);
       ?>
       <div class="col-md-12">
+         <div class="d-flex align-items-center mb-3 p-3 bg-white border rounded" style="gap: 14px;">
+            <img src="{{ !empty($each_inq->student_image_url) ? asset($each_inq->student_image_url) : asset('assets/backend/images/student.png') }}"
+                 alt="Student Photo"
+                 style="width: 60px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid #cbd5e1;">
+            <div>
+               <h5 class="mb-0 uperletter">{{ $each_inq->student_name }}</h5>
+               <small class="text-muted">Scholar No.: <strong>{{ $each_inq->scholar_no ?: '-' }}</strong> &bull; Class: <strong>{{ $each_inq->class_name ?: '-' }}</strong></small>
+            </div>
+         </div>
          <form novalidate="novalidate" method="post" action="{{url('saveeditregistration')}}" class="rg_form" id="form-id" enctype="multipart/form-data">
             @csrf
             <input type="hidden" name="id" value="<?php echo $each_inq->id; ?>">

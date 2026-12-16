@@ -44,7 +44,7 @@
                                 <div class="col-lg-3">
                                     <!-- <div class="ul-product-detail__image"><img src="{{url('assets/frontend/')}}/images/logo.png" alt="" /></div> -->
                                     <div class="card-body text-center uperletter">
-                                        <div class="avatar box-shadow-2 mb-3 uperletter" style="border-radius:50%;"><img src="{{ asset($each_inq->student_image_url ?? 'default-avatar.png') }}" alt="Student Photo">
+                                        <div class="avatar box-shadow-2 mb-3 uperletter" style="border-radius:50%;"><img src="{{ !empty($each_inq->student_image_url) ? asset($each_inq->student_image_url) : asset('assets/backend/images/student.png') }}" alt="Student Photo" style="object-fit: cover;">
 									</div>
                                         <h5 class="m-0 uperletter"><?php if (!empty($notificationData1['studentname_prefix'])) {
                                                             echo $notificationData1['studentname_prefix'] . ' ';

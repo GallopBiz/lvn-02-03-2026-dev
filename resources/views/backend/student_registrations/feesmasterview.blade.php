@@ -46,7 +46,7 @@
                                 <div class="col-lg-3">
                                     <!-- <div class="ul-product-detail__image"><img src="{{url('assets/frontend/')}}/images/logo.png" alt="" /></div> -->
                                     <div class="card-body text-center">
-                                        <div class="avatar box-shadow-2 mb-3" style="border-radius:50%;"><img src="{{url('assets/backend/')}}/images/student.png" alt="" /></div>
+                                        <div class="avatar box-shadow-2 mb-3" style="border-radius:50%;"><img src="{{ !empty($each_inq->student_image_url) ? asset($each_inq->student_image_url) : url('assets/backend/images/student.png') }}" alt="Student Photo" style="object-fit: cover;" /></div>
                                         <h5 class="m-0 uperletter "><?php if (!empty($notificationData1['studentname_prefix'])) {
                                                             echo $notificationData1['studentname_prefix'] . ' ';
                                                         } ?>{{$each_inq->student_name}}</h5>
@@ -1597,7 +1597,7 @@
                                                                             <!-- <div class="ul-product-detail__image"><img src="{{url('assets/frontend/')}}/images/logo.png" alt="" /></div> -->
                                                                             <div class="card-body text-center">
                                                                                 <div class="header"><img src="{{url('assets/backend/')}}/images/header-logo (1).png" alt=""/></div>
-                                                                                <div class="idstuimage box-shadow-2 mb-3"><img src="{{url('assets/backend/')}}/images/student.png" alt="" /></div>
+                                                                                <div class="idstuimage box-shadow-2 mb-3"><img src="{{ !empty($each_inq->student_image_url) ? asset($each_inq->student_image_url) : url('assets/backend/images/student.png') }}" alt="Student Photo" style="object-fit: cover;" /></div>
                                                                                 <h1 class="m-0"><?php if (!empty($notificationData1['studentname_prefix'])) {
                                                                                                     echo $notificationData1['studentname_prefix'] . ' ';
                                                                                                 } ?>{{$each_inq->student_name}}</h1>
@@ -1657,7 +1657,7 @@
                                                     <div class="tab-pane fade" id="profileBasic" role="tabpanel" aria-labelledby="profile-basic-tab">
                                                         <div class="row">
                                                             <div class="header"><img src="{{url('assets/backend/')}}/images/header-logo (1).png" alt=""/></div>
-                                                            <div class="col-4"><div class="stuimage box-shadow-2 mb-3"><img src="{{url('assets/backend/')}}/images/student.png" alt="" /></div></div>
+                                                            <div class="col-4"><div class="stuimage box-shadow-2 mb-3"><img src="{{ !empty($each_inq->student_image_url) ? asset($each_inq->student_image_url) : url('assets/backend/images/student.png') }}" alt="Student Photo" style="object-fit: cover;" /></div></div>
                                                             <div class="col-8"><div class="table-responsive">
                                                                                         <table class="table table-borderless">
                                                                                             <thead>

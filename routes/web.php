@@ -123,6 +123,7 @@ use App\Http\Controllers\backend\StudentOnlineFeesController;
 use App\Http\Controllers\backend\StudentTransferController;
 use App\Http\Controllers\backend\BonafideCertificateController;
 use App\Http\Controllers\backend\CharacterCertificateController;
+use App\Http\Controllers\backend\StudentIdCardController;
 use App\Http\Controllers\backend\InquiryReportController;
 use App\Http\Controllers\backend\TuitionCertificateController;
 use App\Http\Controllers\backend\ExemptionController;
@@ -313,6 +314,12 @@ Route::middleware(['auth'])->group(function() {
     Route::get('admin-dashboard', [AdminController::class, 'dashboard'])->name('admin.dashboard');
     Route::get('/Dashboard ', [RegistrationController::class, 'dashboard'])->name('dashboard');
     Route::get('/route-vehicle-map', [RouteVehicleMapController::class, 'index'])->name('backend.route.vehicle.map');
+    Route::get('storage/student_photos/{filename}', function (string $filename) {
+        $safe = basename($filename);
+        $path = storage_path('app/public/student_photos/' . $safe);
+        abort_unless(is_file($path), 404);
+        return response()->file($path);
+    })->where('filename', '[A-Za-z0-9_.\-]+')->name('student-photos.serve');
 });
 
 Route::group(['middleware' => ['auth', 'admin']], function() {
@@ -361,6 +368,21 @@ Route::group(['middleware' => ['auth', 'check.permission']], function() {
 	Route::get('character-certificate', [CharacterCertificateController::class, 'showForm'])->name('character-certificate.showForm');
 	Route::match(['get', 'post'], 'generate-character-certificate', [CharacterCertificateController::class, 'generateCertificate'])->name('character-certificate.generateCertificate');
 	Route::get('character-certificate-student-details', [CharacterCertificateController::class, 'getStudentDetails'])->name('character-certificate.studentDetails');
+
+	// Student ID Card Generation
+	Route::get('student-id-cards', [StudentIdCardController::class, 'index'])->name('student-id-cards.index');
+	Route::get('student-id-cards/sections', [StudentIdCardController::class, 'sectionsByClass'])->name('student-id-cards.sections');
+	Route::post('student-id-cards/upload-logo', [StudentIdCardController::class, 'uploadLogo'])->name('student-id-cards.upload-logo');
+	Route::post('student-id-cards/upload-signature', [StudentIdCardController::class, 'uploadSignature'])->name('student-id-cards.upload-signature');
+	Route::post('student-id-cards/upload-photo', [StudentIdCardController::class, 'uploadStudentPhoto'])->name('student-id-cards.upload-photo');
+	Route::post('student-id-cards/bulk-upload-photos', [StudentIdCardController::class, 'bulkUploadStudentPhotos'])->name('student-id-cards.bulk-upload-photos');
+	Route::post('student-id-cards/save-settings', [StudentIdCardController::class, 'saveSettings'])->name('student-id-cards.save-settings');
+	Route::post('student-id-cards/reset-settings', [StudentIdCardController::class, 'resetSettings'])->name('student-id-cards.reset-settings');
+	Route::post('student-id-cards/delete', [StudentIdCardController::class, 'deleteStudents'])->name('student-id-cards.delete');
+	Route::post('student-id-cards/restore', [StudentIdCardController::class, 'restoreStudents'])->name('student-id-cards.restore');
+	Route::match(['get', 'post'], 'student-id-cards/preview', [StudentIdCardController::class, 'preview'])->name('student-id-cards.preview');
+	Route::match(['get', 'post'], 'student-id-cards/preview-single', [StudentIdCardController::class, 'previewSingleFragment'])->name('student-id-cards.preview-single');
+	Route::match(['get', 'post'], 'student-id-cards/pdf', [StudentIdCardController::class, 'downloadPdf'])->name('student-id-cards.pdf');
 
 
     Route::resource('inquiry-data', InquiryController::class);

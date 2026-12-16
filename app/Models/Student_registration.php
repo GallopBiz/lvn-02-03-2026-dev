@@ -40,6 +40,7 @@ class Student_registration extends Model
         'next_year_section',
         'next_year_stream',
         'next_year_subject_combination',
+        'student_image_url',
         'created_at',
         'updated_at'
     ];

@@ -37,6 +37,14 @@ return [
                 ],
             ],
             [
+                'title' => 'Student Management',
+                'icon' => 'i-Business-Mens',
+                'permission' => 'scholars',
+                'children' => [
+                    [ 'title' => 'ID Card Generation', 'route' => 'student-id-cards.index', 'permission' => 'scholars', 'roles' => ['Admin', 'Academic Staff (Teacher)'] ],
+                ],
+            ],
+            [
                 'title' => 'Certificates',
                 'icon' => 'i-Certificate',
                 'children' => [
