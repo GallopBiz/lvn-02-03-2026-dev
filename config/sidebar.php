@@ -92,6 +92,7 @@ return [
                     [ 'title' => 'Bus Fees Master', 'route' => 'bus-fees-master', 'roles' => ['Admin'] ],
                     [ 'title' => 'Late Fees Master', 'route' => 'late-fees-master', 'roles' => ['Admin'] ],
                     [ 'title' => 'Late Fee Adjustments', 'route' => 'late-fee-adjustments', 'roles' => ['Admin'] ],
+                    [ 'title' => 'Discount / Exemption Master', 'route' => 'discount-exemption-master', 'roles' => ['Admin'] ],
                     [ 'title' => 'Advance Next Year Fees', 'route' => 'advance-next-year-fees', 'roles' => ['Admin'] ],
                     [ 'title' => 'Course Fees Head Order', 'route' => 'course-fees-head-orders', 'roles' => ['Admin'] ],
                     [ 'title' => 'Generate Fees Due Chart', 'route' => 'generate-due-chart', 'roles' => ['Admin'] ],

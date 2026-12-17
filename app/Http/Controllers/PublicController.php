@@ -39,9 +39,11 @@ class PublicController extends Controller
 
         $dynamicConnectionName = 'dynamic';
         $dynamicConfig = Config::get("database.connections.{$dynamicConnectionName}");
-        $dynamicConfig['database'] = $db_name;
-        Config::set('database.connections.dynamic', $dynamicConfig);
-        DB::reconnect('dynamic');
+        if (is_array($dynamicConfig) && ($dynamicConfig['driver'] ?? '') !== 'sqlite') {
+            $dynamicConfig['database'] = $db_name;
+            Config::set('database.connections.dynamic', $dynamicConfig);
+            DB::reconnect('dynamic');
+        }
 
     }
     public function index()
@@ -315,6 +317,12 @@ class PublicController extends Controller
 		}
 		$fee = $targetFee;
 
+        $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+        if (is_array($fee->sub_json_data) && $adjustmentService->hasActiveAdjustments((int) $student->id, $activeConn)) {
+            $paidMap = $adjustmentService->getPaidMapByHeadTerm((int) $student->id, $activeConn);
+            $fee->sub_json_data = $adjustmentService->applyToStructureArray((int) $student->id, $fee->sub_json_data, $activeConn, $paidMap);
+        }
+
         // student old fee receipt challan
         $feeReceipts = DB::connection($activeConn)->table('feesreceiptchallan')
         ->where('student_id',  $student->id)
@@ -361,7 +369,8 @@ class PublicController extends Controller
         if(!is_null($exempted_fees_details)){
             $exempt_total = $exempted_fees_details->exempt_per;
         }
-        if(isset($_REQUEST['lum']) && $_REQUEST['lum']==1){
+        $isLumRequested = ((string) $request->input('lum', '') === '1') || (isset($_REQUEST['lum']) && $_REQUEST['lum'] == 1);
+        if($isLumRequested){
             if(is_null($exempted_fees_details)){
                 $exempted_fees_details = (object) [];
                 $exempted_fees_details->head_name = "TUITION FEES";
@@ -388,7 +397,7 @@ class PublicController extends Controller
                     $fees_exempted = ceil($fees_exempted);
                 }
                 $dis_applied = true;
-                if(isset($_REQUEST['lum']) && $_REQUEST['lum']==1){
+                if($isLumRequested){
                     $remark = "Discount Applied with Lumpsum Payment";
                 }else{
                     $remark = "Discount Applied";
@@ -405,10 +414,13 @@ class PublicController extends Controller
                 "term" => $fee->sub_json_data['term'][$key],
             );
             if($dis_applied){
-                $fee_headwise[$key_fee_headwise]["orig_fees"] = $orig_fees;
+                $fee_headwise[$key_fee_headwise]["orig_fees"] = $fee->sub_json_data['_pre_adjustment_fees'][$key] ?? $orig_fees;
                 $fee_headwise[$key_fee_headwise]["dis_applies_flag"] = 1;
                 $fee_headwise[$key_fee_headwise]["remark"] = $remark;                
                 $fee_headwise[$key_fee_headwise]["percentage"] = $exempt_total;                
+            } elseif (!empty($fee->sub_json_data['_adjustment_delta'][$key]) && floatval($fee->sub_json_data['_adjustment_delta'][$key]) < 0) {
+                $fee_headwise[$key_fee_headwise]["orig_fees"] = $fee->sub_json_data['_pre_adjustment_fees'][$key] ?? $orig_fees;
+                $fee_headwise[$key_fee_headwise]["adjustment_tag"] = '-₹' . number_format(abs((float) $fee->sub_json_data['_adjustment_delta'][$key]), 0);
             }
             
             // override fees if late fee is there
@@ -1355,6 +1367,12 @@ class PublicController extends Controller
                 return back()->with('error', 'Fee structure data is incomplete or invalid for this student. Please contact the school accounts office.');
             }
             $fee = $targetFee;
+
+            $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+            if (is_array($fee->sub_json_data) && $adjustmentService->hasActiveAdjustments((int) $student->id, $activeConn)) {
+                $paidMap = $adjustmentService->getPaidMapByHeadTerm((int) $student->id, $activeConn);
+                $fee->sub_json_data = $adjustmentService->applyToStructureArray((int) $student->id, $fee->sub_json_data, $activeConn, $paidMap);
+            }
 
             // student old fee receipt challan
             $feeReceipts = DB::connection($activeConn)->table('feesreceiptchallan')

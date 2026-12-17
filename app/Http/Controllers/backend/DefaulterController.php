@@ -137,6 +137,12 @@ class DefaulterController extends Controller
             $fees = json_decode($outerJson[0]['json_str'], true);
             if (!$fees || !isset($fees['due_date']) || !is_array($fees['due_date'])) continue;
 
+            $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+            if ($adjustmentService->hasActiveAdjustments((int) $studentId, 'dynamic')) {
+                $paidMap = $adjustmentService->getPaidMapByHeadTerm((int) $studentId, 'dynamic');
+                $fees = $adjustmentService->applyToStructureArray((int) $studentId, $fees, 'dynamic', $paidMap);
+            }
+
             // Detect bus transport attachment
             $hasTransport = isset($fees['account_name']) &&
                 collect($fees['account_name'])->contains(fn($name) => stripos($name, 'bus') !== false);

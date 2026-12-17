@@ -1237,6 +1237,8 @@
                                         <td class="col-term center-col"><span class="term-chip">{{ $fee['term'] ?? '' }}</span></td>
                                         @if(($fee['dis_applies_flag'] ?? -1) > 0)
                                         <td class="col-fees highlight-2 num-col" data-label="Total Fee"><s>{{ $fee['orig_fees'] ?? "" }}</s> &#8377;{{ $fee['fees'] ?? "" }} <span class="fee-tag-discount">-{{ $fee['percentage'] }}%</span></td>
+                                        @elseif(!empty($fee['adjustment_tag']))
+                                        <td class="col-fees highlight-2 num-col" data-label="Total Fee"><s>{{ $fee['orig_fees'] ?? "" }}</s> &#8377;{{ $fee['fees'] ?? "" }} <span class="fee-tag-discount">{{ $fee['adjustment_tag'] }}</span></td>
                                         @elseif(($fee['late_fee_flag'] ?? -1) > 0)
                                         <td class="col-fees highlight-2 num-col" data-label="Total Fee"><s>{{ $fee['orig_fees'] ?? "" }}</s> &#8377;{{ $fee['fees'] ?? "" }} <span class="fee-tag-late">+&#8377;{{ $fee['late_fee'] }} Late</span></td>
                                         @elseif(!empty($fee['late_fee_waived_flag']))

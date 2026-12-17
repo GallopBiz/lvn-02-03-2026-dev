@@ -107,7 +107,7 @@
                                                         <a class="nav-link active" id="home-basic-tab" data-bs-toggle="tab" href="#homeBasic" role="tab" aria-controls="homeBasic" aria-selected="true">Fees Details</a>
                                                     </li>
                                                     <li class="nav-item">
-                                                        <a class="nav-link" id="contact-basic-tab" data-bs-toggle="tab" href="#contactBasic" role="tab" aria-controls="contactBasic" aria-selected="false">Others Information</a>
+                                                        <a class="nav-link" id="contact-basic-tab" data-bs-toggle="tab" href="#contactBasic" role="tab" aria-controls="contactBasic" aria-selected="false">Discounts &amp; Adjustments</a>
                                                     </li>
                                                      <li class="nav-item">
                                                         <a class="nav-link" id="profile-basic-tab" data-bs-toggle="tab" href="#profileBasic" role="tab" aria-controls="profileBasic" aria-selected="false">Siblings Details</a>
@@ -176,6 +176,23 @@
 																						LVNM (10%)
 																					</label>
 																				</div>
+																				@if (!empty($feeAdjustmentSummary['discount_masters']) && $feeAdjustmentSummary['discount_masters']->isNotEmpty())
+																					<div class="col-md-12 mt-2 pt-2 border-top">
+																						<div class="small font-weight-bold text-muted mb-1">Configured Discount / Exemption Master:</div>
+																						@foreach ($feeAdjustmentSummary['discount_masters'] as $dm)
+																							@php
+																								$dmChecked = in_array((int) $dm->id, $feeAdjustmentSummary['active_master_ids'] ?? [], true);
+																								$dmBadge = $dm->calculation_mode === 'percentage'
+																									? rtrim(rtrim((string) $dm->discount_value, '0'), '.') . '%'
+																									: '₹' . number_format((float) $dm->discount_value, 0);
+																							@endphp
+																							<label class="form-label text-success me-3" title="{{ $dm->description }}">
+																								<input type="checkbox" class="master-discount-checkbox" name="discount_master_ids[]" value="{{ $dm->id }}" {{ $dmChecked ? 'checked' : '' }}>
+																								{{ $dm->name }} ({{ $dmBadge }} · {{ $dm->head_name }}@if ($dm->term_str !== 'ALL') · {{ $dm->term_str }}@endif)
+																							</label>
+																						@endforeach
+																					</div>
+																				@endif
 																			</div>
 
 																			<input type="hidden" name="scholar_no" value="<?= $each_inq->scholar_no; ?>">
@@ -189,6 +206,10 @@
 																				e.preventDefault(); // Prevent default form submission
 																				
 																				let formData = $(this).serialize(); // Serialize form data
+																				let selectedMasterIds = $('.master-discount-checkbox:checked').map(function() {
+																					return parseInt($(this).val(), 10);
+																				}).get();
+																				let hasMasterDiscounts = $('.master-discount-checkbox').length > 0;
 																				
 																				$.ajax({
 																					url: '/updatediscount', // Laravel route
@@ -200,8 +221,32 @@
 																					},
 																					success: function(response) {
 																						if (response.success) {
-																							alert('Form submitted successfully!');
-                                                                                            location.reload();
+																							if (hasMasterDiscounts) {
+																								$.ajax({
+																									url: '{{ route("student-fee-adjustments.sync-masters", $each_inq->id) }}',
+																									type: 'POST',
+																									contentType: 'application/json',
+																									data: JSON.stringify({ discount_master_ids: selectedMasterIds }),
+																									headers: {
+																										'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content'),
+																										'Accept': 'application/json'
+																									},
+																									success: function(syncResp) {
+																										if (syncResp.warnings && syncResp.warnings.length) {
+																											alert('Saved with notices:\n' + syncResp.warnings.join('\n'));
+																										} else {
+																											alert('Discounts & exemptions updated successfully!');
+																										}
+																										location.reload();
+																									},
+																									error: function(xhr) {
+																										alert('Predefined discounts saved, but master discount sync failed: ' + ((xhr.responseJSON && xhr.responseJSON.message) || 'Unknown error'));
+																									}
+																								});
+																							} else {
+																								alert('Form submitted successfully!');
+																								location.reload();
+																							}
 																						} else {
 																							alert('Error: ' + response.message);
 																						}
@@ -1540,119 +1585,8 @@
                                                         <?php } ?>
                                                     </div>
                                                     <div class="tab-pane fade" id="contactBasic" role="tabpanel" aria-labelledby="contact-basic-tab">
-                                                    <style>
-                                                        
-                                                        tbody {
-                                                            text-align: center;
-
-                                                        }
-                                                        tbody td {
-                                                            text-align: left;
-
-                                                        }
-                                                        tbody th {
-                                                            text-align: right;
-
-                                                        }
-                                                        /* #studentinfotable{
-                                                            margin-left: 35%;
-                                                        } */
-                                                        .imagediv {
-                                                            margin-top: 5%;
-                                                            height: 200px;
-                                                            width: 200px;
-                                                            display: flex;
-                                                            /* Add additional styling if required */
-                                                        }
-                                                         .idstuimage {
-                                                            margin-top: 5%;
-                                                            margin-left: 35%;
-                                                            height: 200px;
-                                                            width: 200px;
-                                                            /* border-radius: 50%; */
-                                                        } 
-                                                        .stuimage{
-                                                            margin-top: 15%;
-                                                            padding-top: 1%;
-                                                            /* width: 80%;
-                                                            height: 80%; */
-                                                            /* border-radius: 50%; */
-                                                        }
-                                                          /* Define the vertical separator */
-    .row {
-        display: flex;
-    }
-
-     .col-8 {
-        border-left: 2px solid #ccc; /* Adjust the color and thickness of the vertical line */
-        padding: 15px; /* Optional padding for spacing */
-    }
-
-    .col-4 {
-        padding-right: 5px; /* Optional: Remove right padding for the first column */
-    }
-                                                    </style>
-                                                                    <!-- protrait id card  -->
-                                                                    <div class="row">
-                                                                            <!-- <div class="ul-product-detail__image"><img src="{{url('assets/frontend/')}}/images/logo.png" alt="" /></div> -->
-                                                                            <div class="card-body text-center">
-                                                                                <div class="header"><img src="{{url('assets/backend/')}}/images/header-logo (1).png" alt=""/></div>
-                                                                                <div class="idstuimage box-shadow-2 mb-3"><img src="{{ !empty($each_inq->student_image_url) ? asset($each_inq->student_image_url) : url('assets/backend/images/student.png') }}" alt="Student Photo" style="object-fit: cover;" /></div>
-                                                                                <h1 class="m-0"><?php if (!empty($notificationData1['studentname_prefix'])) {
-                                                                                                    echo $notificationData1['studentname_prefix'] . ' ';
-                                                                                                } ?>{{$each_inq->student_name}}</h1>
-                                                                                <!-- <button class="btn btn-primary btn-rounded">Contact Jassica</button> -->
-                                                                                <div class="card-socials-simple mt-4">
-                                                                                    <div class="table-responsive">
-                                                                                        <table class="table table-borderless" id="studentinfotable">
-                                                                                            <thead>
-                                                                                            </thead>
-                                                                                            <tbody>
-                                                                                                <tr>
-                                                                                                    <!-- <th scope="row">2</th> -->
-                                                                                                    <th>Scholar Number </th>
-                                                                                                    <td>: <?php if (!empty($each_inq->scholar_no)) {
-                                                                                                                echo $each_inq->scholar_no;
-                                                                                                            } ?>
-                                                                                                        <input type="hidden" name="scholar_no" id="scholar_no" value="<?php echo $each_inq->scholar_no; ?>">
-                                                                                                    </td>
-                                                                                                </tr>
-
-                                                                                                <tr>
-                                                                                                    <!-- <th scope="row">2</th> -->
-                                                                                                    <th>Class </th>
-                                                                                                    <!-- <td><img class="rounded-circle m-0 avatar-sm-table" src="../../dist-assets/images/faces/1.jpg" alt="" /></td> -->
-                                                                                                    <td>: {{$each_inq->class_name}}</td>
-                                                                                                </tr>
-                                                                                                <tr>
-                                                                                                    <!-- <th scope="row">2</th> -->
-                                                                                                    <th>D.O.B </th>
-                                                                                                    <!-- <td><img class="rounded-circle m-0 avatar-sm-table" src="../../dist-assets/images/faces/1.jpg" alt="" /></td> -->
-                                                                                                    <td>: 12/12/2023</td>
-                                                                                                </tr>
-                                                                                                <tr>
-                                                                                                    <!-- <th scope="row">2</th> -->
-                                                                                                    <th>Father </th>
-                                                                                                    <!-- <td><img class="rounded-circle m-0 avatar-sm-table" src="../../dist-assets/images/faces/1.jpg" alt="" /></td> -->
-                                                                                                    <td>: Student Father </td>
-                                                                                                </tr>
-                                                                                                <tr>
-                                                                                                    <!-- <th scope="row">2</th> -->
-                                                                                                    <th>Address </th>
-                                                                                                    <!-- <td><img class="rounded-circle m-0 avatar-sm-table" src="../../dist-assets/images/faces/1.jpg" alt="" /></td> -->
-                                                                                                    <td>: Student Address </td>
-                                                                                                </tr>
-                                                                                                <tr>
-                                                                                                    <!-- <th scope="row">2</th> -->
-                                                                                                    <th>Contact No. </th>
-                                                                                                    <td>: 6546165465</td>
-                                                                                                </tr>
-                                                                                            </tbody>
-                                                                                        </table>
-                                                                                    </div>
-                                                                                </div>
-                                                                            </div>
-                                                                        </div>
+                                                        <input type="hidden" name="scholar_no" id="scholar_no" value="{{ $each_inq->scholar_no }}">
+                                                        @include('backend.student_registrations.partials.fee_adjustments_panel')
                                                     </div>
                                                     <div class="tab-pane fade" id="profileBasic" role="tabpanel" aria-labelledby="profile-basic-tab">
                                                         <div class="row">

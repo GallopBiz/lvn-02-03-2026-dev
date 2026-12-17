@@ -152,6 +152,12 @@ class LateFeeAdjustmentController extends Controller
         $dueJson = json_decode($dueChart->json_str, true);
         $subJson = isset($dueJson[0]['json_str']) ? json_decode($dueJson[0]['json_str'], true) : [];
 
+        $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+        if (is_array($subJson) && $adjustmentService->hasActiveAdjustments((int) $student->id, 'dynamic')) {
+            $paidMap = $adjustmentService->getPaidMapByHeadTerm((int) $student->id, 'dynamic');
+            $subJson = $adjustmentService->applyToStructureArray((int) $student->id, $subJson, 'dynamic', $paidMap);
+        }
+
         // Fetch past receipts
         $feeReceipts = DB::connection('dynamic')->table('feesreceiptchallan')
             ->where('student_id', $student->id)

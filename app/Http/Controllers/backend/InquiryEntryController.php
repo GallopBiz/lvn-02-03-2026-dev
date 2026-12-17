@@ -1487,6 +1487,8 @@ class InquiryEntryController extends Controller
         $data['stor_dat'] = $stor_data[0] ?? [];
         // echo"<pre>";print_r($data['stor_dat']);
         $data['checkBus'] = DB::connection('dynamic')->table('student_registration')->select('json_str')->where('id',$id)->get();
+        $data['feeAdjustmentSummary'] = app(\App\Services\Fees\StudentFeeAdjustmentService::class)
+            ->getStudentAdjustmentSummary((int) $id, null, 'dynamic');
 // exit;
         // echo"<pre>"; print_r($data);exit;
         //return view('backend.student_registrations.index',compact('all_inquiry'));

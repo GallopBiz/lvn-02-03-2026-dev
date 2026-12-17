@@ -87,6 +87,8 @@ class ExemptionController extends Controller
 			];
 		}
 
+		$results = array_merge($results, $this->buildCentralAdjustmentReportRows($scholar_no, $student_name, $results));
+
 		// Manual pagination after processing
 		$page = request()->get('page', 1);
 		$perPage = 20;
@@ -164,6 +166,21 @@ class ExemptionController extends Controller
 			];
 		}
 
+		foreach ($this->buildCentralAdjustmentReportRows(null, null, []) as $adjRow) {
+			$results[] = [
+				'Scholar No' => $adjRow['scholar_no'],
+				'Student Name' => $adjRow['student_name'],
+				'Class' => $adjRow['class_name'],
+				'Section' => $adjRow['section'],
+				'Head' => $adjRow['head_name'],
+				'Exempt %' => $adjRow['exempt_per'],
+				'Discount Type' => $adjRow['custom_types'] ?? 'Custom Discount',
+				'Total Fees' => number_format($adjRow['total_fees'], 2),
+				'Discount Amount' => number_format($adjRow['total_discount_amount'], 2),
+				'After Discount' => number_format($adjRow['total_fees_after_discount'], 2),
+			];
+		}
+
 		// Set headers and stream CSV
 		$headers = [
 			"Content-type" => "text/csv",
@@ -187,6 +204,91 @@ class ExemptionController extends Controller
 		};
 
 		return Response::stream($callback, 200, $headers);
+	}
+
+	/**
+	 * Include students with active centralized discounts/adjustments in Exemption Report safely.
+	 *
+	 * @param  array<int, array<string, mixed>>  $existingRows
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function buildCentralAdjustmentReportRows(?string $scholarNo, ?string $studentName, array $existingRows): array
+	{
+		try {
+			$conn = config('database.connections.dynamic.database') ? 'dynamic' : config('database.default');
+			if (!\Illuminate\Support\Facades\Schema::connection($conn)->hasTable('student_fee_adjustments')) {
+				return [];
+			}
+
+			$query = DB::connection($conn)->table('student_fee_adjustments as sfa')
+				->join('student_registration as sr', 'sfa.student_id', '=', 'sr.id')
+				->where('sfa.status', 'active')
+				->where('sfa.computed_adjustment_amount', '<', 0)
+				->select(
+					'sfa.student_id',
+					'sfa.head_name',
+					'sfa.calculation_mode',
+					'sfa.input_value',
+					'sfa.computed_adjustment_amount',
+					'sfa.reason',
+					'sr.scholar_no',
+					'sr.student_name',
+					'sr.class_name',
+					'sr.section_name',
+					'sr.json_str as student_json'
+				);
+
+			if ($scholarNo) {
+				$query->where('sr.scholar_no', 'like', "%{$scholarNo}%");
+			}
+			if ($studentName) {
+				$query->where('sr.student_name', 'like', "%{$studentName}%");
+			}
+
+			$rows = $query->get();
+			if ($rows->isEmpty()) {
+				return [];
+			}
+
+			$service = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+			$grouped = $rows->groupBy('student_id');
+			$out = [];
+
+			foreach ($grouped as $sid => $items) {
+				$first = $items->first();
+				$studentJson = json_decode((string) ($first->student_json ?? ''), true) ?: [];
+				$summary = $service->getStudentAdjustmentSummary((int) $sid, null, $conn);
+
+				$heads = $items->pluck('head_name')->unique()->implode(', ');
+				$labels = $items->pluck('reason')->unique()->implode('; ');
+				$discountTotal = abs((float) $items->sum('computed_adjustment_amount'));
+
+				$out[] = [
+					'student_id' => (int) $sid,
+					'student_reg_id' => (int) $sid,
+					'student_name' => $first->student_name,
+					'scholar_no' => $first->scholar_no,
+					'head_name' => $heads,
+					'exempt_per' => '-',
+					'lum' => 0,
+					'lssm' => 0,
+					'lunch' => 0,
+					'staff' => 0,
+					'sibling' => 0,
+					'last_year_lssm' => 0,
+					'custom_types' => $labels,
+					'total_discount_amount' => $discountTotal,
+					'total_fees' => (float) ($summary['totals']['total_base'] ?? 0),
+					'total_fees_after_discount' => (float) ($summary['totals']['total_net'] ?? 0),
+					'class_name' => $first->class_name ?: ($studentJson['classname'] ?? ''),
+					'section' => $first->section_name ?: ($studentJson['section_name'] ?? ''),
+				];
+			}
+
+			return $out;
+		} catch (\Throwable $e) {
+			return [];
+		}
 	}
 
 }

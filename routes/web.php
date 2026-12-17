@@ -1228,6 +1228,17 @@ Route::post('change_password', [Changepassword::class, 'create']);
     Route::get('registrationviewlist/{id}', [InquiryEntryController::class, 'registrationviewlist'])->name('registrationviewlist');
     Route::get('feesmasterviewlist/{id}', [InquiryEntryController::class, 'feesmasterviewlist'])->name('feesmasterviewlist');
 	Route::post('/updatediscount', [InquiryEntryController::class, 'updateDiscount']);
+    Route::get('student-fee-adjustments/{studentId}/summary', [\App\Http\Controllers\backend\StudentFeeAdjustmentController::class, 'summary'])->name('student-fee-adjustments.summary');
+    Route::post('student-fee-adjustments/preview-proration', [\App\Http\Controllers\backend\StudentFeeAdjustmentController::class, 'previewProration'])->name('student-fee-adjustments.preview-proration');
+    Route::post('student-fee-adjustments/{studentId}/sync-masters', [\App\Http\Controllers\backend\StudentFeeAdjustmentController::class, 'syncMasters'])->name('student-fee-adjustments.sync-masters');
+    Route::post('student-fee-adjustments/{studentId}', [\App\Http\Controllers\backend\StudentFeeAdjustmentController::class, 'store'])->name('student-fee-adjustments.store');
+    Route::post('student-fee-adjustments/{id}/revoke', [\App\Http\Controllers\backend\StudentFeeAdjustmentController::class, 'revoke'])->name('student-fee-adjustments.revoke');
+
+    // Discount / Exemption Master Management
+    Route::get('discount-exemption-master', [\App\Http\Controllers\backend\FeeDiscountMasterController::class, 'index'])->name('discount-exemption-master');
+    Route::post('discount-exemption-master', [\App\Http\Controllers\backend\FeeDiscountMasterController::class, 'store'])->name('discount-exemption-master.store');
+    Route::put('discount-exemption-master/{id}', [\App\Http\Controllers\backend\FeeDiscountMasterController::class, 'update'])->name('discount-exemption-master.update');
+    Route::post('discount-exemption-master/{id}/toggle', [\App\Http\Controllers\backend\FeeDiscountMasterController::class, 'toggleStatus'])->name('discount-exemption-master.toggle');
 
     Route::post('resetpasswordadmin',[InquiryEntryController::class,'resetpasswordadmin']);
 

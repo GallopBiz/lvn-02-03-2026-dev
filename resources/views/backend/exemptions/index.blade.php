@@ -54,6 +54,7 @@
                             if ($student['staff']) $types[] = 'Staff';
                             if ($student['sibling']) $types[] = 'Sibling';
                             if ($student['last_year_lssm']) $types[] = 'Last Year LSSM';
+                            if (!empty($student['custom_types'])) $types[] = $student['custom_types'];
                         @endphp
                         {{ implode(', ', $types) }}
                     </td>

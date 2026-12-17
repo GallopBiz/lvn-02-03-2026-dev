@@ -39,9 +39,11 @@ class FeesTypesMasterController extends Controller
 
         $dynamicConnectionName = 'dynamic';
         $dynamicConfig = Config::get("database.connections.{$dynamicConnectionName}");
-        $dynamicConfig['database'] = $db_name;
-        Config::set('database.connections.dynamic', $dynamicConfig);
-        DB::reconnect('dynamic');
+        if (is_array($dynamicConfig) && ($dynamicConfig['driver'] ?? '') !== 'sqlite') {
+            $dynamicConfig['database'] = $db_name;
+            Config::set('database.connections.dynamic', $dynamicConfig);
+            DB::reconnect('dynamic');
+        }
     // print_r($db_name);die();
     }
 
@@ -260,6 +262,14 @@ class FeesTypesMasterController extends Controller
             }
         }
 
+        $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+        if (!empty($decoded) && $adjustmentService->hasActiveAdjustments($studentId, 'dynamic')) {
+            $paidMap = $adjustmentService->getPaidMapByHeadTerm($studentId, 'dynamic');
+            foreach ($decoded as $k => $item) {
+                $decoded[$k] = $adjustmentService->applyToStructureArray($studentId, $item, 'dynamic', $paidMap);
+            }
+        }
+
         return $decoded;
     }
 
@@ -307,19 +317,28 @@ class FeesTypesMasterController extends Controller
                     }   
                     
                     
-                    $originalFee = floatval($fee);
-                    $discountAmount = 0;
-                    $finalFee = $originalFee;
+                    $adjDelta = floatval($course_data['_adjustment_delta'][$index] ?? 0);
+                    $adjNotes = $course_data['_adjustment_notes'][$index] ?? [];
+                    $preAdjFee = isset($course_data['_pre_adjustment_fees'][$index])
+                        ? floatval($course_data['_pre_adjustment_fees'][$index])
+                        : floatval($fee);
+
+                    $originalFee = $adjDelta < 0 ? $preAdjFee : floatval($fee);
+                    $discountAmount = $adjDelta < 0 ? abs($adjDelta) : 0;
+                    $finalFee = floatval($fee);
         
                     // Apply exemption for TUITION FEES
                     if ($head === 'TUITION FEES' && isset($exemptPercent) && $exemptPercent > 0) {
-                        $discountAmount = $originalFee * ($exemptPercent / 100);
-                        $finalFee = $originalFee - $discountAmount;
+                        $exemptDisc = $originalFee * ($exemptPercent / 100);
+                        $discountAmount += $exemptDisc;
+                        $finalFee = max(0, $finalFee - $exemptDisc);
                     }
         
                     // Prepare discount note if available
                     $remark = $head . ' (' . $term . ')';
-                    if ($discountAmount > 0 && !empty($discountNote)) {
+                    if (!empty($adjNotes)) {
+                        $remark .= ' — ' . implode('; ', $adjNotes);
+                    } elseif ($discountAmount > 0 && !empty($discountNote)) {
                         $remark .= ' — ' . $discountNote;
                     }
         

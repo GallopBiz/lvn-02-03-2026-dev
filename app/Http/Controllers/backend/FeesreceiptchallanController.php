@@ -38,10 +38,12 @@ class FeesreceiptchallanController extends Controller
 
         $dynamicConnectionName = 'dynamic';
         $dynamicConfig = Config::get("database.connections.{$dynamicConnectionName}");
-        $dynamicConfig['database'] = $db_name;
-        Config::set('database.connections.dynamic', $dynamicConfig);
-        DB::purge('dynamic');
-        DB::reconnect('dynamic');
+        if (is_array($dynamicConfig) && ($dynamicConfig['driver'] ?? '') !== 'sqlite') {
+            $dynamicConfig['database'] = $db_name;
+            Config::set('database.connections.dynamic', $dynamicConfig);
+            DB::purge('dynamic');
+            DB::reconnect('dynamic');
+        }
 
     }
 
@@ -200,8 +202,16 @@ $next_voucher_no = $next_voucher_no[0]->Auto_increment ?? 1;
 
         $generate_due = DB::connection('dynamic')->table('generate_duechartstatus')->where('student_id','=',$request->post('student_id'))->first();
         $generate_due_j = json_decode($generate_due->json_str,1);
-        $generate_due_chat = json_decode($generate_due_j[0]['json_str']);
-        $generate_due_chat_ar = json_decode($generate_due_j[0]['json_str'],true);
+        $generate_due_chat_ar = json_decode($generate_due_j[0]['json_str'], true);
+        $adjStudentId = (int) $request->post('student_id');
+        $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+        if (is_array($generate_due_chat_ar) && $adjustmentService->hasActiveAdjustments($adjStudentId, 'dynamic')) {
+            $paidMap = $adjustmentService->getPaidMapByHeadTerm($adjStudentId, 'dynamic');
+            $generate_due_chat_ar = $adjustmentService->applyToStructureArray($adjStudentId, $generate_due_chat_ar, 'dynamic', $paidMap);
+        }
+        $generate_due_chat = is_array($generate_due_chat_ar)
+            ? json_decode(json_encode($generate_due_chat_ar))
+            : json_decode($generate_due_j[0]['json_str']);
 
         $due_chart_data = DB::connection('dynamic')->table('feesreceiptchallan')
             ->select('str_json')
@@ -347,7 +357,16 @@ $next_voucher_no = $next_voucher_no[0]->Auto_increment ?? 1;
 
         $generate_due = DB::connection('dynamic')->table('generate_duechartstatus')->where('student_id','=',$request->post('student_id'))->first();
         $generate_due_j = json_decode($generate_due->json_str,1);
-        $generate_due_chat = json_decode($generate_due_j[0]['json_str']);
+        $generate_due_chat_ar = json_decode($generate_due_j[0]['json_str'], true);
+        $adjStudentId = (int) $request->post('student_id');
+        $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+        if (is_array($generate_due_chat_ar) && $adjustmentService->hasActiveAdjustments($adjStudentId, 'dynamic')) {
+            $paidMap = $adjustmentService->getPaidMapByHeadTerm($adjStudentId, 'dynamic');
+            $generate_due_chat_ar = $adjustmentService->applyToStructureArray($adjStudentId, $generate_due_chat_ar, 'dynamic', $paidMap);
+        }
+        $generate_due_chat = is_array($generate_due_chat_ar)
+            ? json_decode(json_encode($generate_due_chat_ar))
+            : json_decode($generate_due_j[0]['json_str']);
 
         $due_chart_data = DB::connection('dynamic')->table('feesreceiptchallan')->select('str_json')->where('student_id','=',$request->post('student_id'))->where('due_upto','=',$request->post('date'))->get();
         $all_value_s = DB::connection('dynamic')->table('feesreceiptchallan')->select('str_json')->where('student_id','=',$request->post('student_id'))->where('due_upto','=',$request->post('date'))->get();
@@ -655,10 +674,12 @@ $next_voucher_no = $next_voucher_no[0]->Auto_increment ?? 1;
         }
         $dynamicConnectionName = 'dynamic';
         $dynamicConfig = Config::get("database.connections.{$dynamicConnectionName}");
-        $dynamicConfig['database'] = $db_name;
-        Config::set('database.connections.dynamic', $dynamicConfig);
-        DB::purge('dynamic');
-        DB::reconnect('dynamic');
+        if (is_array($dynamicConfig) && ($dynamicConfig['driver'] ?? '') !== 'sqlite') {
+            $dynamicConfig['database'] = $db_name;
+            Config::set('database.connections.dynamic', $dynamicConfig);
+            DB::purge('dynamic');
+            DB::reconnect('dynamic');
+        }
 
         $TotelTermAmount = $request->post('TotelTermAmount');
         $student_id = DB::connection('dynamic')->table('student_registration')
