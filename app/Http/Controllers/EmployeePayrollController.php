@@ -42,6 +42,44 @@ use App\Services\Hrms\AttendancePayrollRules;
 
 class EmployeePayrollController extends Controller
 {
+	/**
+	 * Calculate ESIC deduction rounded up to the next whole rupee.
+	 */
+	public static function calculateEsicAmount(float $esicSalary): int
+	{
+		if ($esicSalary <= 0) {
+			return 0;
+		}
+
+		$rate = (float) config('payroll.esic_percentage', 0.75);
+		$amount = round($esicSalary * ($rate / 100), 2);
+
+		return (int) ceil($amount);
+	}
+
+	/**
+	 * Calculate PF (EFPA) rounded to nearest whole rupee (.5 and above up, below .5 down), capped at 3000.
+	 */
+	public static function calculatePfAmount(float $effectivePFSalary): int
+	{
+		if ($effectivePFSalary > 25000) {
+			return 3000;
+		}
+
+		$efpaPercentage = (float) config('payroll.efpa_percentage', 12);
+		$efpa = (int) round(round($effectivePFSalary * ($efpaPercentage / 100), 4), 0, PHP_ROUND_HALF_UP);
+
+		return $efpa > 3000 ? 3000 : $efpa;
+	}
+
+	/**
+	 * Calculate Earned Salary rounded to nearest whole rupee (.5 and above up, below .5 down).
+	 */
+	public static function calculateEarnedSalary(float $earnBase, float $workingDaysRatio): int
+	{
+		return (int) round(round($earnBase * $workingDaysRatio, 4), 0, PHP_ROUND_HALF_UP);
+	}
+
 	private function isBiometricRequiredForPayrollMonth($month, $staffTypeId = null, $departmentId = null)
 	{
 		$monthConfiguration = PayrollAttendanceConfiguration::where('month_number', (int) $month)->first();
@@ -523,23 +561,15 @@ class EmployeePayrollController extends Controller
 					$workingDaysRatio = ($monthDays - $lwp) / $monthDays;
 					$esicSalary = round($esicgrossSalary * $workingDaysRatio, 2);
 					$earnBase = $basicSalary + $da + $hra;
-					$earnSalary = round($earnBase * $workingDaysRatio, 2);
+					$earnSalary = self::calculateEarnedSalary((float) $earnBase, (float) $workingDaysRatio);
 					if ($esicgrossSalary > 20999) {
 						$esic = 0;
 					} else {
-						$esic = round($esicSalary * (config('payroll.esic_percentage', 0.75) / 100), 2);
+						$esic = self::calculateEsicAmount((float) $esicSalary);
 					}
 					// PF Salary = (Basic + DA) * (Month Days - LWP) / Month Days
 					$effectivePFSalary = round($PFSalary * $workingDaysRatio, 2);
-					$efpaPercentage = config('payroll.efpa_percentage', 12);
-					if ($effectivePFSalary > 25000) {
-						$efpa = 3000;
-					} else {
-						$efpa = round($effectivePFSalary * ($efpaPercentage / 100), 2);
-					}
-					if ($efpa > 3000) {
-						$efpa = 3000;
-					}
+					$efpa = self::calculatePfAmount((float) $effectivePFSalary);
 					$totalEmiDeduction = 0;
 					foreach ($employee->loans as $loan) {
 						$emi = HrmsEmployeeLoanEmi::where('loan_id', $loan->id)
@@ -1038,25 +1068,17 @@ class EmployeePayrollController extends Controller
 					
 					// Earn salary (new, same logic)
 					$earnBase = $basicSalary + $da + $hra;
-					$earnSalary = round($earnBase * $workingDaysRatio, 2);
+					$earnSalary = self::calculateEarnedSalary((float) $earnBase, (float) $workingDaysRatio);
 
 					// ESIC logic based on ESIC Gross Salary
 					if ($esicgrossSalary > 20999) {
 						$esic = 0;
 					} else {
-						$esic = round($esicSalary * (config('payroll.esic_percentage', 0.75) / 100), 2);
+						$esic = self::calculateEsicAmount((float) $esicSalary);
 					}
 					// PF Salary = (Basic + DA) * (Month Days - LWP) / Month Days
 					$effectivePFSalary = round($PFSalary * $workingDaysRatio, 2);
-					$efpaPercentage = config('payroll.efpa_percentage', 12);
-					if ($effectivePFSalary > 25000) {
-						$efpa = 3000;
-					} else {
-						$efpa = round($effectivePFSalary * ($efpaPercentage / 100), 2);
-					}
-					if ($efpa > 3000) {
-						$efpa = 3000;
-					}
+					$efpa = self::calculatePfAmount((float) $effectivePFSalary);
 
 					\Log::info("ESIC: $esic, EFPA: $efpa");
 

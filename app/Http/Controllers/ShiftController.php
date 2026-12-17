@@ -71,7 +71,9 @@ class ShiftController extends Controller
             });
 
         $employees = $employeesQuery
-            ->orderBy('first_name')
+            ->orderByRaw("LOWER(TRIM(COALESCE(first_name, ''))) ASC")
+            ->orderByRaw("LOWER(TRIM(COALESCE(last_name, ''))) ASC")
+            ->orderBy('id', 'asc')
             ->paginate(20, ['*'], 'employees_page')
             ->appends($request->only(['department_id', 'position_id', 'staff_type_id', 'employee_status', 'employee_search', 'recent_search']));
 

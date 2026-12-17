@@ -79,4 +79,42 @@ class EmployeeTableColumnsTest extends TestCase
 
         $this->assertMatchesRegularExpression($pattern, $theadContent, 'Columns must appear in the exact requested sequence');
     }
+
+    public function test_employee_list_is_sorted_alphabetically_by_name()
+    {
+        $response = $this->withSession(['selectedYear' => '2025_2026'])->get(route('employee'));
+        $response->assertStatus(200);
+
+        $stream = $response->viewData('stream');
+        $this->assertNotNull($stream);
+
+        $actualNames = $stream->map(fn ($e) => [
+            strtolower(trim((string) ($e->first_name ?? ''))),
+            strtolower(trim((string) ($e->last_name ?? ''))),
+        ])->values()->all();
+
+        $expectedNames = $actualNames;
+        usort($expectedNames, fn ($a, $b) => $a <=> $b);
+
+        $this->assertSame($expectedNames, $actualNames);
+    }
+
+    public function test_shifts_history_employee_list_is_sorted_alphabetically_by_name()
+    {
+        $response = $this->withSession(['selectedYear' => '2025_2026'])->get(route('shifts.history'));
+        $response->assertStatus(200);
+
+        $employees = $response->viewData('employees');
+        $this->assertNotNull($employees);
+
+        $actualNames = collect($employees->items())->map(fn ($e) => [
+            strtolower(trim((string) ($e->first_name ?? ''))),
+            strtolower(trim((string) ($e->last_name ?? ''))),
+        ])->values()->all();
+
+        $expectedNames = $actualNames;
+        usort($expectedNames, fn ($a, $b) => $a <=> $b);
+
+        $this->assertSame($expectedNames, $actualNames);
+    }
 }

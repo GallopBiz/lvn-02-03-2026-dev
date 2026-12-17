@@ -55,22 +55,7 @@ class EmployeesController extends Controller
         })->count();
         $totalCount = HrmsEmployee::count();
 
-        $query = HrmsEmployee::with(['addresses', 'biometricDetails', 'shift.shiftType', 'staffType']);
-
-        if ($statusFilter === 'active') {
-            $query->where('employee_status', 'active');
-        } elseif (in_array($statusFilter, ['deactivate', 'deactivated', 'inactive'], true)) {
-            $query->where(function ($q) {
-                $q->whereIn('employee_status', ['inactive', 'retired'])
-                  ->orWhere('employee_status', '!=', 'active')
-                  ->orWhereNull('employee_status');
-            });
-        } elseif ($statusFilter === 'retired') {
-            $query->where('employee_status', 'retired');
-        }
-        // if 'all', no status filter is applied
-
-        $stream = $query->get();
+        $stream = $this->orderedEmployeesQuery($statusFilter)->get();
         $deparments = HrmsDepartment::all();
 
         $staffTypes = HrmsStaffType::all();
@@ -93,6 +78,31 @@ class EmployeesController extends Controller
         ));
     }
 
+
+    /**
+     * Build the alphabetically ordered HrmsEmployee query for the employee list.
+     */
+    private function orderedEmployeesQuery(string $statusFilter)
+    {
+        $query = HrmsEmployee::with(['addresses', 'biometricDetails', 'shift.shiftType', 'staffType']);
+
+        if ($statusFilter === 'active') {
+            $query->where('employee_status', 'active');
+        } elseif (in_array($statusFilter, ['deactivate', 'deactivated', 'inactive'], true)) {
+            $query->where(function ($q) {
+                $q->whereIn('employee_status', ['inactive', 'retired'])
+                  ->orWhere('employee_status', '!=', 'active')
+                  ->orWhereNull('employee_status');
+            });
+        } elseif ($statusFilter === 'retired') {
+            $query->where('employee_status', 'retired');
+        }
+
+        return $query
+            ->orderByRaw("LOWER(TRIM(COALESCE(first_name, ''))) ASC")
+            ->orderByRaw("LOWER(TRIM(COALESCE(last_name, ''))) ASC")
+            ->orderBy('id', 'asc');
+    }
 
     public function create(Request $request)
     {
@@ -450,22 +460,7 @@ class EmployeesController extends Controller
         })->count();
         $totalCount = HrmsEmployee::count();
 
-        $query = HrmsEmployee::with(['addresses', 'biometricDetails', 'shift.shiftType', 'staffType']);
-
-        if ($statusFilter === 'active') {
-            $query->where('employee_status', 'active');
-        } elseif (in_array($statusFilter, ['deactivate', 'deactivated', 'inactive'], true)) {
-            $query->where(function ($q) {
-                $q->whereIn('employee_status', ['inactive', 'retired'])
-                  ->orWhere('employee_status', '!=', 'active')
-                  ->orWhereNull('employee_status');
-            });
-        } elseif ($statusFilter === 'retired') {
-            $query->where('employee_status', 'retired');
-        }
-        // if 'all', no status filter is applied
-
-        $stream = $query->get();
+        $stream = $this->orderedEmployeesQuery($statusFilter)->get();
         $deparments = HrmsDepartment::all();
 
         $staffTypes = HrmsStaffType::all();
