@@ -1146,12 +1146,17 @@
                             <span class="meta-label">Scholar No.</span>
                             <h3>{{ $student->scholar_no }}</h3>
                         </div>
-                        @foreach($fee_structure as $fee)
-                            <div class="student-meta-item">
-                                <span class="meta-label">Class</span>
-                                <h3>{{ \App\Academic\AcademicHelper::toRoman($fee->class_name ?? '') ?: ($fee->class_name ?? '') }}</h3>
-                            </div>
-                        @endforeach
+                        @php
+                            $primaryFee = $fee_structure->last();
+                            $displayClassRaw = trim((string) ($student->class_name ?? '')) !== ''
+                                ? $student->class_name
+                                : ($primaryFee->class_name ?? '');
+                            $displayClassFormatted = \App\Academic\AcademicHelper::toRoman($displayClassRaw) ?: $displayClassRaw;
+                        @endphp
+                        <div class="student-meta-item">
+                            <span class="meta-label">Class</span>
+                            <h3>{{ $displayClassFormatted }}</h3>
+                        </div>
                     </div>
                     <span class="verified-tag"><i class="fa fa-check-circle"></i> Active Ledger</span>
                 </div>

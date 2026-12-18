@@ -208,9 +208,13 @@
     @if(isset($fee_structure))
         <h2>Student Name: {{ $student->student_name }} </h2>
         <h3> Scholar No. : {{ $student->scholar_no }}</h3>
-        @foreach($fee_structure as $fee)
-            <h3>Class: {{ \App\Academic\AcademicHelper::toRoman($fee->class_name ?? '') ?: ($fee->class_name ?? '') }} </h3>
-        @endforeach
+        @php
+            $primaryFee = $fee_structure->last();
+            $displayClassRaw = trim((string) ($student->class_name ?? '')) !== ''
+                ? $student->class_name
+                : ($primaryFee->class_name ?? '');
+        @endphp
+        <h3>Class: {{ \App\Academic\AcademicHelper::toRoman($displayClassRaw) ?: $displayClassRaw }} </h3>
         
         <div class="table-responsive" style="display:none;">
     <table>

@@ -248,10 +248,10 @@ class PublicController extends Controller
 			return back()->with('error', 'Please enter a valid Scholar Number');
 		}
 
-		// Fetch student details based on scholar_id (checking dynamic academic connection and mysql)
+		// Fetch student details based on scholar_id (prioritizing current active session connection before legacy fallback)
+		$connections = $this->candidateConnections();
 		$student = null;
-		$activeConn = 'dynamic';
-		$connections = ['dynamic', 'mysql'];
+		$activeConn = $connections[0] ?? 'mysql';
 
 		foreach ($connections as $conn) {
 			try {
@@ -317,11 +317,7 @@ class PublicController extends Controller
 		}
 		$fee = $targetFee;
 
-        $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
-        if (is_array($fee->sub_json_data) && $adjustmentService->hasActiveAdjustments((int) $student->id, $activeConn)) {
-            $paidMap = $adjustmentService->getPaidMapByHeadTerm((int) $student->id, $activeConn);
-            $fee->sub_json_data = $adjustmentService->applyToStructureArray((int) $student->id, $fee->sub_json_data, $activeConn, $paidMap);
-        }
+        $fee->sub_json_data = $this->applyCentralFeeAdjustmentsIfAvailable((int) $student->id, $fee->sub_json_data, $activeConn);
 
         // student old fee receipt challan
         $feeReceipts = DB::connection($activeConn)->table('feesreceiptchallan')
@@ -502,17 +498,47 @@ class PublicController extends Controller
         return view('fee_structure.index', compact('fee_structure', 'student', 'fee_final_data', 'remainingAmount', 'record_found_feesreciept_challan', 'lum_checked', 'activeConn'));
 	}
 
+    private function applyCentralFeeAdjustmentsIfAvailable(int $studentId, mixed $subJson, string $conn): mixed
+    {
+        if (!is_array($subJson) || !class_exists(\App\Services\Fees\StudentFeeAdjustmentService::class)) {
+            return $subJson;
+        }
+
+        $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+        if ($adjustmentService->hasActiveAdjustments($studentId, $conn)) {
+            $paidMap = $adjustmentService->getPaidMapByHeadTerm($studentId, $conn);
+            return $adjustmentService->applyToStructureArray($studentId, $subJson, $conn, $paidMap);
+        }
+
+        return $subJson;
+    }
+
     /**
-     * Resolve student record and database connection (checking preferred connection, dynamic academic DB, and mysql).
+     * Resolve candidate DB connections ordered with the active default session connection first.
+     *
+     * @return array<int, string>
+     */
+    private function candidateConnections(?string $preferredConn = null): array
+    {
+        $defaultConn = (string) config('database.default', 'mysql');
+        $ordered = array_filter([
+            in_array($preferredConn, ['mysql', 'dynamic'], true) ? $preferredConn : null,
+            in_array($defaultConn, ['mysql', 'dynamic'], true) ? $defaultConn : null,
+            'mysql',
+            'dynamic',
+        ]);
+
+        return array_values(array_unique($ordered));
+    }
+
+    /**
+     * Resolve student record and database connection (checking preferred connection, active session DB, and fallback).
      *
      * @return array{0: object|null, 1: string}
      */
     private function resolveStudentConnection(int $studentId, ?string $preferredConn = null): array
     {
-        $connections = ['dynamic', 'mysql'];
-        if (in_array($preferredConn, $connections, true)) {
-            $connections = array_values(array_unique([$preferredConn, 'dynamic', 'mysql']));
-        }
+        $connections = $this->candidateConnections($preferredConn);
 
         $student = null;
         $activeConn = $connections[0];
@@ -548,7 +574,7 @@ class PublicController extends Controller
      */
     private function resolveTransactionConnection(string $transactionId): array
     {
-        foreach (['dynamic', 'mysql'] as $conn) {
+        foreach ($this->candidateConnections() as $conn) {
             try {
                 $records = DB::connection($conn)
                     ->table('student_online_fee_payments')
@@ -572,7 +598,7 @@ class PublicController extends Controller
      */
     private function resolveOrderConnection(string $orderId): array
     {
-        foreach (['dynamic', 'mysql'] as $conn) {
+        foreach ($this->candidateConnections() as $conn) {
             try {
                 if (!Schema::connection($conn)->hasColumn('student_online_fee_payments', 'order_id')) {
                     continue;
@@ -1302,9 +1328,9 @@ class PublicController extends Controller
         // $student = false;
         // $fee_final_data = false;
         if($scholar_id!=""){
+            $connections = $this->candidateConnections();
             $student = null;
-            $activeConn = 'dynamic';
-            $connections = ['dynamic', 'mysql'];
+            $activeConn = $connections[0] ?? 'mysql';
 
             foreach ($connections as $conn) {
                 try {
@@ -1368,11 +1394,7 @@ class PublicController extends Controller
             }
             $fee = $targetFee;
 
-            $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
-            if (is_array($fee->sub_json_data) && $adjustmentService->hasActiveAdjustments((int) $student->id, $activeConn)) {
-                $paidMap = $adjustmentService->getPaidMapByHeadTerm((int) $student->id, $activeConn);
-                $fee->sub_json_data = $adjustmentService->applyToStructureArray((int) $student->id, $fee->sub_json_data, $activeConn, $paidMap);
-            }
+            $fee->sub_json_data = $this->applyCentralFeeAdjustmentsIfAvailable((int) $student->id, $fee->sub_json_data, $activeConn);
 
             // student old fee receipt challan
             $feeReceipts = DB::connection($activeConn)->table('feesreceiptchallan')
