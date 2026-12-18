@@ -432,10 +432,61 @@
 
 
             <div class="col-md-12 mb-4">
-                <div class="breadcrumb">
+                <div class="breadcrumb d-flex flex-wrap justify-content-between align-items-center">
                     <h1 class="me-2">List of Employess :-</h1>
+                    <a href="{{ route('salaries.export', request()->only(['search', 'status', 'deduction_id', 'from_date', 'to_date'])) }}"
+                        class="btn btn-success">
+                        Export CSV
+                    </a>
                 </div>
                 <div class="separator-breadcrumb border-top"></div>
+
+                <div class="card text-start mb-3">
+                    <div class="card-body">
+                        <form method="GET" action="{{ route('salaries') }}" class="row g-3 align-items-end">
+                            <div class="col-md-3">
+                                <label for="filter_search" class="form-label">Employee Name</label>
+                                <input type="text" id="filter_search" name="search" class="form-control"
+                                    placeholder="Search employee name"
+                                    value="{{ $filters['search'] ?? request('search') }}">
+                            </div>
+                            <div class="col-md-2">
+                                <label for="filter_status" class="form-label">Status</label>
+                                <select id="filter_status" name="status" class="form-control">
+                                    <option value="">All</option>
+                                    <option value="1" {{ (string) ($filters['status'] ?? request('status')) === '1' ? 'selected' : '' }}>Yes (Active)</option>
+                                    <option value="0" {{ (string) ($filters['status'] ?? request('status')) === '0' ? 'selected' : '' }}>No (Inactive)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label for="filter_deduction_id" class="form-label">Deduction</label>
+                                <select id="filter_deduction_id" name="deduction_id" class="form-control">
+                                    <option value="">All Deductions</option>
+                                    @foreach ($basicDeduction as $deductionOption)
+                                        <option value="{{ $deductionOption->id }}"
+                                            {{ (string) ($filters['deduction_id'] ?? request('deduction_id')) === (string) $deductionOption->id ? 'selected' : '' }}>
+                                            {{ $deductionOption->name }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-2">
+                                <label for="filter_from_date" class="form-label">Effective From</label>
+                                <input type="date" id="filter_from_date" name="from_date" class="form-control"
+                                    value="{{ $filters['from_date'] ?? request('from_date') }}">
+                            </div>
+                            <div class="col-md-2">
+                                <label for="filter_to_date" class="form-label">Effective To</label>
+                                <input type="date" id="filter_to_date" name="to_date" class="form-control"
+                                    value="{{ $filters['to_date'] ?? request('to_date') }}">
+                            </div>
+                            <div class="col-md-12 d-flex justify-content-end gap-2">
+                                <button type="submit" class="btn btn-primary me-2">Filter</button>
+                                <a href="{{ route('salaries') }}" class="btn btn-outline-secondary">Reset</a>
+                            </div>
+                        </form>
+                    </div>
+                </div>
 
                 <div class="card text-start">
                     <div class="card-body">
@@ -458,12 +509,12 @@
                                 <tbody>
 
 
-                                    @if (!empty($stream))
+                                    @if (!empty($stream) && $stream->count() > 0)
                                         @foreach ($stream as $streams)
                                             <tr>
                                                 <td>{{ ++$i }}</td>
-                                                <td class= "uperletter">{{ $streams->employee->first_name }}
-                                                    {{ $streams->employee->last_name }}</td>
+                                                <td class= "uperletter">{{ optional($streams->employee)->first_name }}
+                                                    {{ optional($streams->employee)->last_name }}</td>
                                                 <td>{{ $streams->basic_salary }}</td>
                                                 <td>{{ date('d-m-Y', strtotime($streams->effective_date)) }}</td>
                                                 <td class="uperletter">

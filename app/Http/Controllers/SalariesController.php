@@ -20,14 +20,130 @@ class SalariesController extends Controller
 {
 
 
-    public function index()
+    public function index(Request $request)
     {
-        $stream = HrmsSalary::all();
+        $stream = $this->buildFilteredSalariesQuery($request)->get();
+        $filters = $this->extractSalaryFilters($request);
 
         $employeeName = HrmsEmployee::active()->orderBy('first_name')->orderBy('last_name')->get();
         $basicDeduction = HrmsBasicDeduction::all();
         $students = Student_registration::all();
-        return view('backend.HRMS.salaries', compact('stream', 'employeeName', 'basicDeduction', 'students'));
+        return view('backend.HRMS.salaries', compact('stream', 'employeeName', 'basicDeduction', 'students', 'filters'));
+    }
+
+    /**
+     * Extract filter inputs from the salaries request.
+     */
+    private function extractSalaryFilters(Request $request): array
+    {
+        return [
+            'search' => trim((string) $request->input('search', '')),
+            'status' => (string) $request->input('status', ''),
+            'deduction_id' => (string) $request->input('deduction_id', ''),
+            'from_date' => trim((string) $request->input('from_date', '')),
+            'to_date' => trim((string) $request->input('to_date', '')),
+        ];
+    }
+
+    /**
+     * Build the filtered and alphabetically sorted salaries query.
+     */
+    private function buildFilteredSalariesQuery(Request $request)
+    {
+        $filters = $this->extractSalaryFilters($request);
+
+        $query = HrmsSalary::query()
+            ->leftJoin('hrms_employees', 'hrms_employees.id', '=', 'hrms_employee_salaries.employee_id')
+            ->select('hrms_employee_salaries.*')
+            ->with(['employee', 'employeeDeductions.basicDeduction']);
+
+        if ($filters['search'] !== '') {
+            $term = '%' . mb_strtolower($filters['search']) . '%';
+            $query->where(function ($q) use ($term) {
+                $q->whereRaw('LOWER(COALESCE(hrms_employees.first_name, "")) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(COALESCE(hrms_employees.last_name, "")) LIKE ?', [$term])
+                    ->orWhereRaw("LOWER(TRIM(CONCAT(COALESCE(hrms_employees.first_name, ''), ' ', COALESCE(hrms_employees.last_name, '')))) LIKE ?", [$term]);
+            });
+        }
+
+        if ($filters['status'] === '1' || $filters['status'] === '0') {
+            $query->where('hrms_employee_salaries.is_active', (int) $filters['status']);
+        }
+
+        if ($filters['deduction_id'] !== '' && ctype_digit($filters['deduction_id'])) {
+            $deductionId = (int) $filters['deduction_id'];
+            $query->whereHas('employeeDeductions', function ($q) use ($deductionId) {
+                $q->where('basic_deduction_id', $deductionId);
+            });
+        }
+
+        if ($filters['from_date'] !== '') {
+            $query->whereDate('hrms_employee_salaries.effective_date', '>=', $filters['from_date']);
+        }
+
+        if ($filters['to_date'] !== '') {
+            $query->whereDate('hrms_employee_salaries.effective_date', '<=', $filters['to_date']);
+        }
+
+        return $query
+            ->orderByRaw("LOWER(TRIM(COALESCE(hrms_employees.first_name, ''))) ASC")
+            ->orderByRaw("LOWER(TRIM(COALESCE(hrms_employees.last_name, ''))) ASC")
+            ->orderBy('hrms_employee_salaries.id', 'ASC');
+    }
+
+    /**
+     * Export the filtered, alphabetically sorted employee salaries list as CSV.
+     */
+    public function export(Request $request)
+    {
+        $salaries = $this->buildFilteredSalariesQuery($request)->get();
+        $filename = 'employee_salaries_' . now()->format('Y-m-d_His') . '.csv';
+
+        return response()->streamDownload(function () use ($salaries) {
+            $handle = fopen('php://output', 'w');
+            // UTF-8 BOM so Excel opens employee names and characters cleanly.
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, [
+                'Sr.',
+                'Employee Name',
+                'Gross Amount',
+                'Effective Date',
+                'Deductions',
+                'Status',
+            ]);
+
+            foreach ($salaries as $index => $salary) {
+                $firstName = trim((string) optional($salary->employee)->first_name);
+                $lastName = trim((string) optional($salary->employee)->last_name);
+                $employeeName = trim($firstName . ' ' . $lastName);
+
+                $deductionNames = [];
+                foreach ($salary->employeeDeductions as $deduction) {
+                    if ($deduction->basicDeduction) {
+                        $amount = $deduction->manual_amount ?? $deduction->basicDeduction->amount;
+                        $deductionNames[] = $deduction->basicDeduction->name . ' (' . $amount . ')';
+                    }
+                }
+
+                $effectiveDate = !empty($salary->effective_date)
+                    ? date('d-m-Y', strtotime($salary->effective_date))
+                    : '';
+
+                fputcsv($handle, [
+                    $index + 1,
+                    $employeeName,
+                    $salary->basic_salary,
+                    $effectiveDate,
+                    implode(', ', $deductionNames),
+                    $salary->is_active == 1 ? 'Yes' : 'No',
+                ]);
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
     }
 
 
@@ -205,14 +321,15 @@ class SalariesController extends Controller
         ]);
     }
 
-    public function view($id)
+    public function view($id, Request $request)
     {
         // $stream_master = Salaries::where('SalaryID',$id)->get();
         // $stream = Salaries::whereId($id)->get();
         // $stream = Salaries::orderBy('id','desc')->paginate(5);
 
         $stream_master = HrmsSalary::where('id', $id)->first();
-        $stream = HrmsSalary::all();
+        $stream = $this->buildFilteredSalariesQuery($request)->get();
+        $filters = $this->extractSalaryFilters($request);
         $employeeName = HrmsEmployee::where(function($q) use ($stream_master) {
             $q->where('employee_status', 'active');
             if ($stream_master && $stream_master->employee_id) {
@@ -222,7 +339,7 @@ class SalariesController extends Controller
         $basicDeduction = HrmsBasicDeduction::all();
         $students = Student_registration::all();
         $manualDeductions = $stream_master->employeeDeductions->pluck('manual_amount', 'basic_deduction_id');
-        return view('backend.HRMS.salaries', compact('stream_master', 'stream', 'employeeName', 'basicDeduction', 'students','manualDeductions'));
+        return view('backend.HRMS.salaries', compact('stream_master', 'stream', 'employeeName', 'basicDeduction', 'students','manualDeductions', 'filters'));
     }
 
     public function store(Request $request)

@@ -1344,6 +1344,7 @@ Route::post('store-holidays', [HolidaysController::class, 'store']);
 Route::get('delete-holidays/{id}', [HolidaysController::class, 'delete']);
 
 Route::get('salaries',[SalariesController::class, 'index'])->name('salaries');
+Route::get('salaries/export', [SalariesController::class, 'export'])->name('salaries.export');
 Route::post('save-salaries',[SalariesController::class, 'create']);
 Route::get('view-salaries/{id}', [SalariesController::class, 'view']);
 Route::post('store-salaries', [SalariesController::class, 'store']);
@@ -1493,6 +1494,7 @@ Route::post('store-deduction', [BasicDeductionsController::class, 'store']);
 Route::get('delete-deduction/{id}', [BasicDeductionsController::class, 'delete']);
 
 Route::get('employeeloan',[EmployeeLoanController::class, 'index'])->name('employeeloan');
+Route::get('employeeloan/export',[EmployeeLoanController::class, 'export'])->name('employeeloan.export');
 Route::post('save-loan',[EmployeeLoanController::class, 'create']);
 Route::get('view-loan/{id}', [EmployeeLoanController::class, 'view']);
 Route::post('store-loan', [EmployeeLoanController::class, 'store']);

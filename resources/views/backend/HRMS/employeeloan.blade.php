@@ -238,17 +238,41 @@
         <div class="separator-breadcrumb border-top"></div>
         <div class="row">
             <div class="col-md-12 mb-4">
-                <div class="breadcrumb">
+                <div class="breadcrumb d-flex flex-wrap justify-content-between align-items-center">
                     <h1 class="me-2">List of Employees Security Deposit :-</h1>
+                    <a href="{{ route('employeeloan.export', request()->only(['search'])) }}" class="btn btn-success">
+                        Export CSV
+                    </a>
                 </div>
                 <div class="separator-breadcrumb border-top"></div>
 
                 <div class="card text-start">
                     <div class="card-body">
                         <div class="table-responsive">
-							<div class="d-flex justify-content-end mb-3">
-								<input type="text" id="searchByName" class="form-control w-25" placeholder="Search by Employee Name">
-							</div>
+							<form id="loanListFilterForm" method="GET"
+								action="{{ isset($stream_master) ? url('view-loan/' . $stream_master->id) : route('employeeloan') }}"
+								class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+								<div class="d-flex align-items-center gap-2">
+									<label for="per_page" class="mb-0 me-2">Show</label>
+									<select name="per_page" id="per_page" class="form-control form-control-sm" style="width: 85px;"
+										onchange="document.getElementById('loanListFilterForm').submit();">
+										@php $selectedPerPage = (string) ($filters['per_page'] ?? request('per_page', '25')); @endphp
+										<option value="10" {{ $selectedPerPage === '10' ? 'selected' : '' }}>10</option>
+										<option value="25" {{ $selectedPerPage === '25' ? 'selected' : '' }}>25</option>
+										<option value="50" {{ $selectedPerPage === '50' ? 'selected' : '' }}>50</option>
+										<option value="100" {{ $selectedPerPage === '100' ? 'selected' : '' }}>100</option>
+										<option value="all" {{ $selectedPerPage === 'all' ? 'selected' : '' }}>All</option>
+									</select>
+									<span class="ms-2">entries</span>
+								</div>
+								<div class="d-flex align-items-center gap-2">
+									<input type="text" id="searchByName" name="search" class="form-control" style="min-width: 240px;"
+										placeholder="Search by Employee Name" value="{{ $filters['search'] ?? request('search') }}">
+									<button type="submit" class="btn btn-primary btn-sm ms-2">Search</button>
+									<a href="{{ isset($stream_master) ? url('view-loan/' . $stream_master->id) : route('employeeloan') }}"
+										class="btn btn-outline-secondary btn-sm ms-1">Reset</a>
+								</div>
+							</form>
                             <table class="display table table-striped table-bordered" id="deafult_ordering_table_wrapper"
                                 style="width: 100%">
                                 <thead>
@@ -269,12 +293,15 @@
                                 <tbody>
 
 
-                                    @if (!empty($stream))
+                                    @php
+                                        $i = (method_exists($stream, 'firstItem') && $stream->firstItem()) ? ($stream->firstItem() - 1) : 0;
+                                    @endphp
+                                    @if (!empty($stream) && $stream->count() > 0)
                                         @foreach ($stream as $streams)
                                             <tr>
                                                 <td>{{ ++$i }}</td>
-                                                <td class= "uperletter">{{ $streams->employee->first_name }}
-                                                    {{ $streams->employee->last_name }}</td>
+                                                <td class= "uperletter">{{ optional($streams->employee)->first_name }}
+                                                    {{ optional($streams->employee)->last_name }}</td>
                                                 <td>{{ $streams->loan_amount }}</td>
                                                 <td>{{ $streams->emi_amount }}</td>
                                                 {{-- <td>{{ $streams->interest_rate }}</td> --}}
@@ -310,6 +337,20 @@
                                 </tfoot>
                             </table>
                         </div>
+                        @if (method_exists($stream, 'links'))
+                            <div class="d-flex flex-wrap justify-content-between align-items-center mt-3">
+                                <div class="text-muted small">
+                                    @if ($stream->total() > 0)
+                                        Showing {{ $stream->firstItem() }} to {{ $stream->lastItem() }} of {{ $stream->total() }} entries
+                                    @else
+                                        Showing 0 entries
+                                    @endif
+                                </div>
+                                <div>
+                                    {!! $stream->appends(request()->except('page'))->links('pagination::bootstrap-4') !!}
+                                </div>
+                            </div>
+                        @endif
                     </div>
                 </div>
             </div>

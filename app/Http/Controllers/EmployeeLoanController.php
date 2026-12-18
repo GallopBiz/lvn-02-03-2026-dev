@@ -15,11 +15,116 @@ class EmployeeLoanController extends Controller
 {
 
 
-    public function index()
+    public function index(Request $request)
     {
-        $stream = HrmsEmployeeLoan::with('employee')->get();
+        $stream = $this->paginateLoans($request);
+        $filters = $this->extractLoanFilters($request);
         $employeeName = HrmsEmployee::active()->orderBy('first_name')->orderBy('last_name')->get();
-        return view('backend.HRMS.employeeloan', compact('stream', 'employeeName'));
+        return view('backend.HRMS.employeeloan', compact('stream', 'employeeName', 'filters'));
+    }
+
+    /**
+     * Extract search and pagination inputs from the request.
+     */
+    private function extractLoanFilters(Request $request): array
+    {
+        $perPage = (string) $request->input('per_page', '25');
+        if (!in_array($perPage, ['10', '25', '50', '100', 'all'], true)) {
+            $perPage = '25';
+        }
+
+        return [
+            'search' => trim((string) $request->input('search', '')),
+            'per_page' => $perPage,
+        ];
+    }
+
+    /**
+     * Build the filtered and alphabetically sorted employee loans query.
+     */
+    private function buildFilteredLoansQuery(Request $request)
+    {
+        $filters = $this->extractLoanFilters($request);
+
+        $query = HrmsEmployeeLoan::query()
+            ->leftJoin('hrms_employees', 'hrms_employees.id', '=', 'hrms_employee_loans.employee_id')
+            ->select('hrms_employee_loans.*')
+            ->with('employee');
+
+        if ($filters['search'] !== '') {
+            $term = '%' . mb_strtolower($filters['search']) . '%';
+            $query->where(function ($q) use ($term) {
+                $q->whereRaw('LOWER(COALESCE(hrms_employees.first_name, "")) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(COALESCE(hrms_employees.last_name, "")) LIKE ?', [$term])
+                    ->orWhereRaw("LOWER(TRIM(CONCAT(COALESCE(hrms_employees.first_name, ''), ' ', COALESCE(hrms_employees.last_name, '')))) LIKE ?", [$term]);
+            });
+        }
+
+        return $query
+            ->orderByRaw("LOWER(TRIM(COALESCE(hrms_employees.first_name, ''))) ASC")
+            ->orderByRaw("LOWER(TRIM(COALESCE(hrms_employees.last_name, ''))) ASC")
+            ->orderBy('hrms_employee_loans.id', 'ASC');
+    }
+
+    /**
+     * Paginate employee loans while preserving query parameters.
+     */
+    private function paginateLoans(Request $request)
+    {
+        $filters = $this->extractLoanFilters($request);
+        $query = $this->buildFilteredLoansQuery($request);
+
+        if ($filters['per_page'] === 'all') {
+            $total = (clone $query)->count();
+            return $query->paginate(max($total, 1))->withQueryString();
+        }
+
+        return $query->paginate((int) $filters['per_page'])->withQueryString();
+    }
+
+    /**
+     * Export alphabetically sorted (and optionally filtered) employee loans as CSV.
+     */
+    public function export(Request $request)
+    {
+        $loans = $this->buildFilteredLoansQuery($request)->get();
+        $filename = 'employee_security_deposits_' . now()->format('Y-m-d_His') . '.csv';
+
+        return response()->streamDownload(function () use ($loans) {
+            $handle = fopen('php://output', 'w');
+            // UTF-8 BOM so Excel renders employee names properly.
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, [
+                'Sr.',
+                'Employee Name',
+                'Security Deposit Amount',
+                'EMI Amount',
+                'Start Date',
+                'Is Active',
+                'Status',
+            ]);
+
+            foreach ($loans as $index => $loan) {
+                $firstName = trim((string) optional($loan->employee)->first_name);
+                $lastName = trim((string) optional($loan->employee)->last_name);
+                $employeeName = trim($firstName . ' ' . $lastName);
+
+                fputcsv($handle, [
+                    $index + 1,
+                    $employeeName,
+                    $loan->loan_amount,
+                    $loan->emi_amount,
+                    $loan->start_date,
+                    $loan->is_active == 1 ? 'Yes' : 'No',
+                    $loan->status === 'completed' ? 'Completed' : 'Pending',
+                ]);
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
     }
 
 
@@ -217,19 +322,20 @@ class EmployeeLoanController extends Controller
         HrmsEmployeeLoanEmi::insert($emiSchedule);
     }
 
-    public function view($id)
+    public function view($id, Request $request)
     {
         // $stream_master = HrmsEmployeeLoan::whereId($id)->get();
         $stream_master = HrmsEmployeeLoan::with('emis')->findOrFail($id);
         // $stream = HrmsEmployeeLoan::orderBy('HolidayID','desc')->paginate(5);
-        $stream = HrmsEmployeeLoan::with('employee')->get();
+        $stream = $this->paginateLoans($request);
+        $filters = $this->extractLoanFilters($request);
         $employeeName = HrmsEmployee::where(function($q) use ($stream_master) {
             $q->where('employee_status', 'active');
             if ($stream_master && $stream_master->employee_id) {
                 $q->orWhere('id', $stream_master->employee_id);
             }
         })->orderBy('first_name')->orderBy('last_name')->get();
-        return view('backend.HRMS.employeeloan', compact('stream_master', 'stream', 'employeeName'));
+        return view('backend.HRMS.employeeloan', compact('stream_master', 'stream', 'employeeName', 'filters'));
     }
 
     public function store(Request $request)
