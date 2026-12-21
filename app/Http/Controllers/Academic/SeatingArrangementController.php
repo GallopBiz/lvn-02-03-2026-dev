@@ -213,7 +213,7 @@ class SeatingArrangementController extends Controller
             })
             ->delete();
 
-        $rollNo = $this->resolveClassCode($className) . $this->resolveSectionDigit($sectionName) . sprintf('%02d', $serial);
+        $rollNo = $this->resolveClassCode($className) . $this->resolveSectionDigit($sectionName, $className) . sprintf('%02d', $serial);
         $attributes = ['roll_no' => $rollNo];
         if ($this->hasRoomNoColumn() && $existingRoomNo !== null) {
             $attributes['room_no'] = $existingRoomNo;
@@ -619,7 +619,7 @@ class SeatingArrangementController extends Controller
         }
 
         $classCode = $this->resolveClassCode($className);
-        $sectionCode = $this->resolveSectionDigit($sectionName);
+        $sectionCode = $this->resolveSectionDigit($sectionName, $className);
         $serial = 1;
 
         foreach ($students as $student) {
@@ -724,9 +724,21 @@ class SeatingArrangementController extends Controller
         return (string) $value;
     }
 
-    private function resolveSectionDigit(string $sectionName): string
+    private function resolveSectionDigit(string $sectionName, ?string $className = null): string
     {
         $normalized = strtoupper(trim($sectionName));
+
+        if ($this->isSeniorClass($className)) {
+            $seniorMap = [
+                'KAUTILYA' => '1',
+                'RAMANUJAN' => '2',
+            ];
+
+            if (isset($seniorMap[$normalized])) {
+                return $seniorMap[$normalized];
+            }
+        }
+
         $map = [
             'ARYABHATTA' => '1',
             'KAUTILYA' => '2',

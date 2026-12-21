@@ -99,6 +99,7 @@
                                     <th>Half Day Type</th>
                                     <th>Note</th>
                                     <th>Status</th>
+                                    <th>Leave Submitted Date & Time</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
@@ -149,6 +150,7 @@
                                                 @endif
                                             @endif
                                         </td>
+                                        <td>{{ $streams->created_at ? $streams->created_at->format('d-m-Y h:i A') : '-' }}</td>
                                         <td class='d-flex flex-wrap'>
                                             <button class="btn btn-primary m-1" data-bs-toggle="modal" data-bs-target="#viewModal{{ $streams->id }}">View</button>
                                             <button class="btn btn-warning m-1" data-bs-toggle="modal" data-bs-target="#editModal{{ $streams->id }}">Edit</button>

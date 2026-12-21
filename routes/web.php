@@ -1510,7 +1510,8 @@ Route::post('payroll-attendance-configuration',[PayrollAttendanceConfigurationCo
 Route::post('/payroll/generate-json', [EmployeePayrollController::class, 'GenerateJson'])->name('payroll.generate-json');
 Route::post('/payroll/{employeeId}/calculate', [EmployeePayrollController::class, 'Generate'])->name('payroll.calculate');
 Route::get('payroll/check',[EmployeePayrollController::class, 'check']);
-Route::get('employee-salary-report', [EmployeePayrollController::class, 'employeeSalaryReport']);
+Route::get('employee-salary-report', [EmployeePayrollController::class, 'employeeSalaryReport'])->name('employee.salary.report');
+Route::get('employee-salary-report/export', [EmployeePayrollController::class, 'exportEmployeeSalaryReport'])->name('employee.salary.report.export');
 Route::get('consolidated-salary-report', [EmployeePayrollController::class, 'consolidatedSalaryReport']);
 Route::get('/salary-slip/print/{id}', [EmployeePayrollController::class, 'printSalarySlip'])->name('salary.slip.print');
 

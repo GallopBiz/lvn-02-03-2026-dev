@@ -139,7 +139,7 @@ class EmployeeLeavesController extends Controller
             $output = fopen('php://output', 'w');
             fputcsv($output, [
                 'Sr.', 'Employee Name', 'Start Date', 'End Date', 'Total Leaves',
-                'Leave Type', 'Half Day Type', 'Reason', 'Status',
+                'Leave Type', 'Half Day Type', 'Reason', 'Status', 'Leave Submitted Date & Time',
             ]);
 
             foreach ($leaveRequests as $index => $leaveRequest) {
@@ -158,6 +158,7 @@ class EmployeeLeavesController extends Controller
                     $leaveRequest->is_half_day ? ucfirst($leaveRequest->half_day_type) . ' Half' : '-',
                     $leaveRequest->reason,
                     $leaveRequest->status,
+                    $leaveRequest->created_at ? $leaveRequest->created_at->format('d-m-Y h:i A') : '-',
                 ]);
             }
 

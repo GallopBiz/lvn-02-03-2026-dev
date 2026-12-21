@@ -722,7 +722,7 @@ class EmployeePayrollController extends Controller
 			$endDate = Carbon::create($year, $month, 1)->endOfMonth();
 			$monthDays = $startDate->daysInMonth;
 
-			// Fetch selected employees with necessary relationships
+			// Fetch selected employees with necessary relationships in alphabetical order (A-Z)
 			$employees = HrmsEmployee::with([
 				'salaries' => fn($q) => $q->where('is_active', 1),
 				'employeeDeductions' => fn($q) => $q->whereHas('salary', fn($sq) => $sq->where('is_active', 1)),
@@ -734,7 +734,17 @@ class EmployeePayrollController extends Controller
 			'leaveBalances'
 			])->whereIn('id', $employeeIds)
 			  ->where('employee_status', 'active')
-			  ->get();
+			  ->orderByRaw("LOWER(TRIM(COALESCE(first_name, ''))) ASC")
+			  ->orderByRaw("LOWER(TRIM(COALESCE(last_name, ''))) ASC")
+			  ->orderBy('id', 'ASC')
+			  ->get()
+			  ->sort(function ($a, $b) {
+				  $nameA = trim(strtolower((string) $a->first_name) . ' ' . strtolower((string) $a->last_name));
+				  $nameB = trim(strtolower((string) $b->first_name) . ' ' . strtolower((string) $b->last_name));
+				  $cmp = strcmp($nameA, $nameB);
+				  return $cmp !== 0 ? $cmp : ($a->id <=> $b->id);
+			  })
+			  ->values();
 
 			foreach ($employees as $employee) {
 				try {
@@ -754,6 +764,7 @@ class EmployeePayrollController extends Controller
 					// --- Deductions Calculation ---
 					$totalDeductions = 0;
 					$deductionArray = [];
+					$ptAmount = 0;
 					foreach ($employee->employeeDeductions as $deduction) {
 						$history = HrmsEmployeeDeductionHistory::where('employee_id', $employee->id)
 							->where('employee_salary_id', $activeSalary->id)
@@ -764,6 +775,10 @@ class EmployeePayrollController extends Controller
 
 					$amount = (float) ($history->amount ?? ($deduction->manual_amount ?? $deduction->basicDeduction->amount));
 					$totalDeductions += $amount;
+					$deductionName = trim((string) optional($deduction->basicDeduction)->name);
+					if (strcasecmp($deductionName, 'Professional Tax') === 0 || strcasecmp($deductionName, 'PT') === 0) {
+						$ptAmount += $amount;
+					}
 					$deductionArray[] = [
 						'name' => $deduction->basicDeduction->name,
 						'amount' => $amount
@@ -1145,6 +1160,7 @@ class EmployeePayrollController extends Controller
 						'UN Apply Leave' => $unApplyLeave,
 						'EFPA' => $efpa,
 						'ESIC' => $esic,
+						'PT' => $ptAmount,
 						'Total Deductions' => $totalDeductions,
 						'Total EMI Deductions' => $totalEmiDeduction,
 						'Late Deduction Amount' => $lateDeductionAmount,
@@ -1288,51 +1304,212 @@ class EmployeePayrollController extends Controller
 	
 	public function employeeSalaryReport(Request $request)
 	{
-		// Convert filters to proper types
+		$reportData = $this->buildEmployeeSalaryReportData($request);
+		$filters = $reportData['filters'];
+		$avgNetSalaries = $reportData['avgNetSalaries'];
+		$query = $reportData['query'];
+
+		if ($query === null) {
+			$salaryReports = new \Illuminate\Pagination\LengthAwarePaginator([], 0, 25, 1, [
+				'path' => $request->url(),
+				'query' => $request->query(),
+			]);
+		} elseif ($filters['per_page'] === 'all') {
+			$total = (clone $query)->count();
+			$salaryReports = $query->paginate(max($total, 1))->withQueryString();
+		} else {
+			$salaryReports = $query->paginate((int) $filters['per_page'])->withQueryString();
+		}
+
+		return view('backend.HRMS.employee_salary_report', compact('salaryReports', 'avgNetSalaries', 'filters'));
+	}
+
+	/**
+	 * Export filtered employee salary report records to Excel (.xls).
+	 */
+	public function exportEmployeeSalaryReport(Request $request)
+	{
+		$reportData = $this->buildEmployeeSalaryReportData($request);
+		$avgNetSalaries = $reportData['avgNetSalaries'];
+		$salaryReports = $reportData['query'] ? $reportData['query']->get() : collect();
+
+		$headers = [
+			'#',
+			'Employee ID',
+			'Employee Name',
+			'ESS Code',
+			'Month',
+			'Year',
+			'Gross',
+			'Basic Salary',
+			'DA',
+			'HRA',
+			'EPFA',
+			'ESIC',
+			'PT (Professional Tax)',
+			'Late',
+			'Unapplied Leave',
+			'Grain Loan',
+			'Net',
+			'Avg Salary',
+			'Generated',
+		];
+
+		$html = '<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body>';
+		$html .= '<table border="1"><thead><tr>';
+		foreach ($headers as $heading) {
+			$html .= '<th style="font-weight:bold;background-color:#f3f4f6;">' . e($heading) . '</th>';
+		}
+		$html .= '</tr></thead><tbody>';
+
+		$rowIndex = 1;
+		$grouped = $salaryReports->groupBy(fn ($item) => $item->month . '-' . $item->year);
+
+		foreach ($grouped as $monthYear => $reports) {
+			[$monthNum, $year] = explode('-', $monthYear);
+			$monthName = date('F', mktime(0, 0, 0, (int) $monthNum, 1));
+
+			foreach ($reports->sortBy('employee_id') as $report) {
+				$additionsRaw = $report->additions ?? '[]';
+				$deductionsRaw = $report->deductions ?? '[]';
+				$additions = is_array($additionsRaw) ? $additionsRaw : (json_decode((string) $additionsRaw, true) ?: []);
+				$deductions = is_array($deductionsRaw) ? $deductionsRaw : (json_decode((string) $deductionsRaw, true) ?: []);
+				if (!is_array($additions)) {
+					$additions = [];
+				}
+				if (!is_array($deductions)) {
+					$deductions = [];
+				}
+
+				$ptAmount = $this->extractSalaryReportItemAmount($additions, $deductions, 'Professional Tax');
+				if ($ptAmount === 0.0) {
+					$ptAmount = $this->extractSalaryReportItemAmount($additions, $deductions, 'PT');
+				}
+				$grainLoanAmount = $this->extractSalaryReportItemAmount($additions, $deductions, 'Grain Loan');
+
+				$empName = trim(($report->employee->first_name ?? 'N/A') . ' ' . ($report->employee->last_name ?? ''));
+				$essCode = $report->employee->biometricDetail->ess_emp_code ?? 'N/A';
+				$generatedAt = $report->generated_at
+					? Carbon::parse($report->generated_at)->format('d M Y h:i A')
+					: 'N/A';
+
+				$cells = [
+					$rowIndex++,
+					$report->employee_id,
+					$empName,
+					$essCode,
+					$monthName,
+					$year,
+					number_format((float) $report->gross_salary, 2, '.', ''),
+					number_format((float) ($report->basic_salary ?? 0), 2, '.', ''),
+					number_format((float) $report->da, 2, '.', ''),
+					number_format((float) $report->hra, 2, '.', ''),
+					number_format((float) $report->epfa, 2, '.', ''),
+					number_format((float) $report->esic, 2, '.', ''),
+					number_format($ptAmount, 2, '.', ''),
+					number_format((float) $report->late_deduction_amount, 2, '.', ''),
+					number_format((float) ($report->unapprovd_leaves ?? 0), 2, '.', ''),
+					number_format($grainLoanAmount, 2, '.', ''),
+					number_format((float) $report->net_salary, 2, '.', ''),
+					number_format((float) ($avgNetSalaries[$report->employee_id] ?? 0), 2, '.', ''),
+					$generatedAt,
+				];
+
+				$html .= '<tr>';
+				foreach ($cells as $cell) {
+					$html .= '<td>' . e((string) $cell) . '</td>';
+				}
+				$html .= '</tr>';
+			}
+		}
+
+		$html .= '</tbody></table></body></html>';
+		$filename = 'employee_salary_report_' . now()->format('Y-m-d_His') . '.xls';
+
+		return response($html, 200, [
+			'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+			'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+			'Pragma' => 'no-cache',
+			'Expires' => '0',
+		]);
+	}
+
+	/**
+	 * Build shared filtered query and averages for employee salary report views and Excel exports.
+	 */
+	private function buildEmployeeSalaryReportData(Request $request): array
+	{
 		$month = $request->filled('month') ? (int) $request->month : null;
 		$year = $request->filled('year') ? (int) $request->year : null;
+		$perPage = (string) $request->input('per_page', '25');
+		if (!in_array($perPage, ['10', '25', '50', '100', 'all'], true)) {
+			$perPage = '25';
+		}
 
-		// Step 1: Get latest payroll record per employee for each month-year
+		$filters = [
+			'month' => $month,
+			'year' => $year,
+			'search' => trim((string) $request->input('search', '')),
+			'per_page' => $perPage,
+		];
+
+		$activeEmployeeIds = HrmsEmployee::active()->pluck('id');
+
 		$subQuery = HrmsSalaryReport::select(DB::raw('MAX(id) as latest_id'))
+			->whereIn('employee_id', $activeEmployeeIds)
 			->when($month, fn($q) => $q->where('month', $month))
 			->when($year, fn($q) => $q->where('year', $year))
 			->groupBy('employee_id', 'month', 'year');
 
 		$latestIds = $subQuery->pluck('latest_id');
 
-		$salaryReports = collect();
+		$query = null;
 		$avgNetSalaries = collect();
 
-		// Step 2: Only fetch records if IDs exist
 		if ($latestIds->isNotEmpty()) {
-			// Fetch latest salary records
 			$query = HrmsSalaryReport::with('employee.biometricDetail')
 				->whereIn('id', $latestIds)
 				->orderBy('year', 'desc')
 				->orderBy('month', 'desc')
 				->orderBy('employee_id', 'asc');
 
-			// Step 3: Apply search filter (by name or ESS code)
-			if ($request->filled('search')) {
-				$query->whereHas('employee', function ($q) use ($request) {
-					$q->where('first_name', 'like', '%' . $request->search . '%')
-						->orWhere('last_name', 'like', '%' . $request->search . '%')
-						->orWhereHas('biometricDetail', function ($q2) use ($request) {
-							$q2->where('ess_emp_code', 'like', '%' . $request->search . '%');
+			if ($filters['search'] !== '') {
+				$searchTerm = $filters['search'];
+				$query->whereHas('employee', function ($q) use ($searchTerm) {
+					$q->where('first_name', 'like', '%' . $searchTerm . '%')
+						->orWhere('last_name', 'like', '%' . $searchTerm . '%')
+						->orWhereHas('biometricDetail', function ($q2) use ($searchTerm) {
+							$q2->where('ess_emp_code', 'like', '%' . $searchTerm . '%');
 						});
 				});
 			}
 
-			$salaryReports = $query->get();
-
-			// Step 4: Calculate average net salary per employee
 			$avgNetSalaries = HrmsSalaryReport::whereIn('id', $latestIds)
 				->select('employee_id', DB::raw('AVG(net_salary) as avg_net_salary'))
 				->groupBy('employee_id')
 				->pluck('avg_net_salary', 'employee_id');
 		}
 
-		return view('backend.HRMS.employee_salary_report', compact('salaryReports', 'avgNetSalaries'));
+		return compact('query', 'avgNetSalaries', 'filters');
+	}
+
+	private function extractSalaryReportItemAmount(array $additions, array $deductions, string $key): float
+	{
+		foreach ([$additions, $deductions] as $source) {
+			$keyLower = strtolower(trim($key));
+			foreach ($source as $assocKey => $item) {
+				if (is_array($item)) {
+					$name = $item['name'] ?? ($item['key'] ?? null);
+					if ($name && strtolower(trim((string) $name)) === $keyLower) {
+						return (float) ($item['amount'] ?? $item['value'] ?? 0);
+					}
+				} elseif (is_string($assocKey) && strtolower(trim($assocKey)) === $keyLower) {
+					return (float) $item;
+				}
+			}
+		}
+
+		return 0.0;
 	}
 
 

@@ -1,9 +1,27 @@
 @extends('backend.layouts.main')
 
 @section('main-container')
+<style>
+    .salary-report-table-wrap {
+        max-height: 70vh;
+        overflow: auto;
+        border: 1px solid #dee2e6;
+    }
+    #salaryReportTable thead th {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background-color: #f8f9fa;
+        box-shadow: inset 0 -1px 0 #dee2e6;
+        white-space: nowrap;
+    }
+</style>
 <div class="main-content">
-    <div class="breadcrumb">
+    <div class="breadcrumb d-flex flex-wrap justify-content-between align-items-center">
         <h1>Generated Salary Report</h1>
+        <a href="{{ route('employee.salary.report.export', request()->only(['month', 'year', 'search'])) }}" class="btn btn-success">
+            Export Excel
+        </a>
     </div>
     <div class="separator-breadcrumb border-top"></div>
 
@@ -15,10 +33,10 @@
         function getD($d, $k) {
             if (!is_array($d)) return 0.0;
 
-            $keyLower = strtolower($k);
+            $keyLower = strtolower(trim($k));
             foreach ($d as $item) {
                 $name = isset($item['name']) ? $item['name'] : (isset($item['key']) ? $item['key'] : null);
-                if ($name && strtolower($name) === $keyLower) {
+                if ($name && strtolower(trim((string) $name)) === $keyLower) {
                     return (float) ($item['amount'] ?? $item['value'] ?? 0);
                 }
 
@@ -56,8 +74,8 @@
 
     <div class="card">
         <div class="card-body">
-            <form method="GET" action="{{ url('employee-salary-report') }}" class="row mb-3">
-                <div class="col-md-3">
+            <form id="salaryReportFilterForm" method="GET" action="{{ url('employee-salary-report') }}" class="row g-2 mb-3 align-items-end">
+                <div class="col-md-2">
                     <label for="month">Month</label>
                     <select name="month" class="form-control">
                         <option value="">All</option>
@@ -68,7 +86,7 @@
                         @endforeach
                     </select>
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <label for="year">Year</label>
                     <select name="year" class="form-control">
                         <option value="">All</option>
@@ -81,14 +99,26 @@
                     <label for="search">Search (Name or ESS Code)</label>
                     <input type="text" name="search" value="{{ request('search') }}" class="form-control" placeholder="Search...">
                 </div>
-                <div class="col-md-2 d-flex align-items-end">
-                    <button class="btn btn-primary w-100">Filter</button>
+                <div class="col-md-2">
+                    <label for="per_page">Show Entries</label>
+                    @php $selectedPerPage = (string) ($filters['per_page'] ?? request('per_page', '25')); @endphp
+                    <select name="per_page" id="per_page" class="form-control" onchange="document.getElementById('salaryReportFilterForm').submit();">
+                        <option value="10" {{ $selectedPerPage === '10' ? 'selected' : '' }}>10</option>
+                        <option value="25" {{ $selectedPerPage === '25' ? 'selected' : '' }}>25</option>
+                        <option value="50" {{ $selectedPerPage === '50' ? 'selected' : '' }}>50</option>
+                        <option value="100" {{ $selectedPerPage === '100' ? 'selected' : '' }}>100</option>
+                        <option value="all" {{ $selectedPerPage === 'all' ? 'selected' : '' }}>All</option>
+                    </select>
+                </div>
+                <div class="col-md-3 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary me-2">Filter</button>
+                    <a href="{{ url('employee-salary-report') }}" class="btn btn-outline-secondary">Reset</a>
                 </div>
             </form>
 
             @if($salaryReports->count())
-                <div class="table-responsive">
-                    <table class="table table-bordered" id="salaryReportTable">
+                <div class="table-responsive salary-report-table-wrap">
+                    <table class="table table-bordered mb-0" id="salaryReportTable">
                         <thead>
                             <tr>
                                 <th>#</th>
@@ -102,6 +132,7 @@
 								<th>HRA</th>
                                 <th>EPFA</th>
                                 <th>ESIC</th>
+                                <th>PT (Professional Tax)</th>
                                 <!--<th>Leaves</th>-->
                                 <th>Late</th>
                                 <th>Unapplied Leave</th>
@@ -117,6 +148,9 @@
                                 $grouped = $salaryReports->groupBy(function($item) {
                                     return $item->month . '-' . $item->year;
                                 });
+                                $rowSr = (method_exists($salaryReports, 'firstItem') && $salaryReports->firstItem())
+                                    ? $salaryReports->firstItem()
+                                    : 1;
                             @endphp
 
                             @foreach($grouped as $monthYear => $reports)
@@ -126,10 +160,10 @@
                                 @endphp
 
                                 <tr class="table-primary">
-                                    <td colspan="18"><strong>{{ $monthName }} {{ $year }}</strong></td>
+                                    <td colspan="19"><strong>{{ $monthName }} {{ $year }}</strong></td>
                                 </tr>
 
-                                @foreach($reports->sortBy('employee_id') as $index => $report)
+                                @foreach($reports->sortBy('employee_id') as $report)
                                     @php
                                         // Safe decode additions and deductions -> always arrays
                                         $additionsRaw = $report->additions ?? '[]';
@@ -143,7 +177,7 @@
                                         if (!is_array($deductions)) $deductions = [];
                                     @endphp
                                     <tr>
-                                        <td>{{ $index + 1 }}</td>
+                                        <td>{{ $rowSr++ }}</td>
                                         <td>{{ $report->employee_id }}</td>
                                         <td>
                                             {{ $report->employee->first_name ?? 'N/A' }} {{ $report->employee->last_name ?? '' }}<br>
@@ -157,6 +191,13 @@
 										<td>{{ number_format($report->hra, 2) }}</td>
 										<td>{{ number_format($report->epfa, 2) }}</td>
 										<td>{{ number_format($report->esic, 2) }}</td>
+                                        @php
+                                            $ptVal = getAmount($additions, $deductions, 'Professional Tax');
+                                            if ($ptVal === 0.0) {
+                                                $ptVal = getAmount($additions, $deductions, 'PT');
+                                            }
+                                        @endphp
+                                        <td>{{ number_format($ptVal, 2) }}</td>
                                         <!--<td>{{ number_format(getAmount($additions, $deductions, 'Leaves'), 2) }}</td>-->
                                         <td>{{ number_format($report->late_deduction_amount, 2) }}</td>
                                         <td>{{ number_format($report->unapprovd_leaves, 2) }}</td>
@@ -174,6 +215,16 @@
                         </tbody>
                     </table>
                 </div>
+                @if(method_exists($salaryReports, 'links'))
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mt-3">
+                        <div class="text-muted small">
+                            Showing {{ $salaryReports->firstItem() }} to {{ $salaryReports->lastItem() }} of {{ $salaryReports->total() }} entries
+                        </div>
+                        <div>
+                            {!! $salaryReports->appends(request()->except('page'))->links('pagination::bootstrap-4') !!}
+                        </div>
+                    </div>
+                @endif
             @else
                 <p class="text-center text-danger mt-4">No records found for selected filters.</p>
             @endif

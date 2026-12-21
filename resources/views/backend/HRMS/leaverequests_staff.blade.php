@@ -162,7 +162,7 @@
                                                 @endif
                                             @endif
                                         </td>
-                                        <td>{{ $streams->created_at ? $streams->created_at->format('d-m-Y') : '-' }}</td>
+                                        <td>{{ $streams->created_at ? $streams->created_at->format('d-m-Y h:i A') : '-' }}</td>
                                         {{-- <td class="d-flex">
                                             @if ($streams->status === 'Pending')
                                                 <a class="btn btn-primary m-1" href="{{ url('view-leaverequests/' . $streams->id) }}">Edit</a>
