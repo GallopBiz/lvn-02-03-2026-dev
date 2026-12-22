@@ -242,7 +242,7 @@ class AttendanceController extends Controller
         $date = $request->query('date', $request->query('attendance_date'));
         $classId = $request->query('class_id');
         $sectionName = $request->query('section_name');
-        $session = $request->query('academic_session', $this->defaultSession($request));
+        $session = $request->filled('academic_session') ? $request->query('academic_session') : null;
         $isStaffUser = $this->isStaffAttendanceUser();
         $teacherId = $isStaffUser ? $this->staffEmployeeId() : ($request->query('teacher_id') ? (int) $request->query('teacher_id') : null);
 
@@ -300,6 +300,40 @@ class AttendanceController extends Controller
             return null;
         }
 
+        $query = Attendance::query()
+            ->where('is_delete', 0)
+            ->whereDate('attendance_date', $date);
+
+        $this->applyClassMatchToQuery($query, $classId);
+
+        $query->whereRaw("LOWER(TRIM(COALESCE(section_name, ''))) = ?", [strtolower($normalizedSection)]);
+
+        $normalizedSession = trim((string) $session);
+        if ($normalizedSession !== '') {
+            $sessionVariants = array_values(array_unique([
+                $normalizedSession,
+                str_replace('_', '-', $normalizedSession),
+                str_replace('-', '_', $normalizedSession),
+            ]));
+            $query->where(function ($sq) use ($sessionVariants) {
+                $sq->whereIn('academic_session', $sessionVariants)
+                    ->orWhereNull('academic_session')
+                    ->orWhere('academic_session', '');
+            });
+        }
+
+        if ($excludeId) {
+            $query->where('id', '!=', $excludeId);
+        }
+
+        return $query->first();
+    }
+
+    /**
+     * Match attendance rows to a class using normalized class_name aliases with safe fallback to legacy class_id.
+     */
+    private function applyClassMatchToQuery($query, $classId): void
+    {
         $class = $this->resolveClass($classId);
         $className = optional($class)->class_name ?: (string) $classId;
         $classNameAliases = collect([
@@ -330,31 +364,25 @@ class AttendanceController extends Controller
                 ->where('class_name', '!=', $className)
                 ->exists();
 
-        $query = Attendance::query()
-            ->where('is_delete', 0)
-            ->whereDate('attendance_date', $date)
-            ->where(function ($q) use ($classIds, $classNameAliases, $className, $classId, $classNameCollidesWithOtherId) {
-                $q->whereIn(DB::raw("LOWER(TRIM(COALESCE(class_name, '')))"), $classNameAliases)
-                    ->orWhere(function ($legacy) use ($classIds, $className, $classId, $classNameCollidesWithOtherId) {
-                        $legacy->where(function ($emptyName) {
-                            $emptyName->whereNull('class_name')
-                                ->orWhere('class_name', '');
-                        })->where(function ($cidQuery) use ($classIds, $className, $classId, $classNameCollidesWithOtherId) {
-                            $cidQuery->whereIn('class_id', $classIds)
-                                ->orWhere('class_id', (string) $classId);
-                            if (!$classNameCollidesWithOtherId) {
-                                $cidQuery->orWhere('class_id', $className);
-                            }
-                        });
+        $query->where(function ($q) use ($class, $classIds, $classNameAliases, $className, $classId, $classNameCollidesWithOtherId) {
+            $q->whereIn(DB::raw("LOWER(TRIM(COALESCE(class_name, '')))"), $classNameAliases)
+                ->orWhere(function ($legacy) use ($classIds, $className, $classId, $classNameCollidesWithOtherId) {
+                    $legacy->where(function ($emptyName) {
+                        $emptyName->whereNull('class_name')
+                            ->orWhere('class_name', '');
+                    })->where(function ($cidQuery) use ($classIds, $className, $classId, $classNameCollidesWithOtherId) {
+                        $cidQuery->whereIn('class_id', $classIds)
+                            ->orWhere('class_id', (string) $classId);
+                        if (!$classNameCollidesWithOtherId) {
+                            $cidQuery->orWhere('class_id', $className);
+                        }
                     });
-            })
-            ->whereRaw("LOWER(TRIM(COALESCE(section_name, ''))) = ?", [strtolower($normalizedSection)]);
+                });
 
-        if ($excludeId) {
-            $query->where('id', '!=', $excludeId);
-        }
-
-        return $query->first();
+            if (!$class) {
+                $q->orWhere('class_id', (string) $classId);
+            }
+        });
     }
 
     public function students(Request $request)
@@ -2428,36 +2456,47 @@ class AttendanceController extends Controller
                 return $query->whereRaw('1 = 0');
             }
 
-            // Each teacher should only be able to view their own attendance records
-            $query->where(function ($q) use ($teacherId) {
-                $q->where('Teacher_id', $teacherId)
-                    ->orWhere('teacher_id', $teacherId);
-            });
-
             $subjects = $this->accessibleTeacherSubjects($classTeacherOnly)
                 ->get(['class_id', 'section_name'])
                 ->groupBy('class_id');
 
             if ($subjects->isEmpty()) {
+                $query->where(function ($q) use ($teacherId) {
+                    $q->where('Teacher_id', $teacherId)
+                        ->orWhere('teacher_id', $teacherId);
+                });
+
                 return $query;
+            }
+
+            $hasExplicitClassTeacher = $classTeacherOnly && TeacherSubject::where('is_delete', 0)
+                ->where('teacher_id', $teacherId)
+                ->whereRaw('LOWER(TRIM(role)) = ?', ['class teacher'])
+                ->exists();
+
+            // Non-class-teacher views only see records marked by this teacher
+            if (!$hasExplicitClassTeacher) {
+                $query->where(function ($q) use ($teacherId) {
+                    $q->where('Teacher_id', $teacherId)
+                        ->orWhere('teacher_id', $teacherId);
+                });
             }
 
             $query->where(function ($outer) use ($subjects) {
                 foreach ($subjects as $classId => $rows) {
-                    $class = $this->resolveClass($classId);
-                    $className = optional($class)->class_name ?: (string) $classId;
-                    $classIds = Classes::query()->where('class_name', $className)->pluck('id')->push($classId)->unique()->values();
-                    $sections = $rows->pluck('section_name')->filter()->unique()->values();
+                    $sections = $rows->pluck('section_name')
+                        ->map(fn ($s) => trim((string) $s))
+                        ->filter()
+                        ->unique()
+                        ->values();
 
-                    $outer->orWhere(function ($inner) use ($classIds, $className, $classId, $sections) {
-                        $inner->where(function ($classQuery) use ($classIds, $className, $classId) {
-                            $classQuery->whereIn('class_id', $classIds)
-                                ->orWhere('class_id', $className)
-                                ->orWhere('class_id', $classId)
-                                ->orWhere('class_name', $className);
-                        });
-                        if ($sections->isNotEmpty() && !$sections->contains('All')) {
-                            $inner->whereIn('section_name', $sections);
+                    $outer->orWhere(function ($inner) use ($classId, $sections) {
+                        $this->applyClassMatchToQuery($inner, $classId);
+
+                        if ($sections->isNotEmpty() && !$sections->contains(fn ($s) => strcasecmp($s, 'All') === 0)) {
+                            $normalizedSections = $sections->map(fn ($s) => strtolower($s))->values()->all();
+                            $placeholders = implode(',', array_fill(0, count($normalizedSections), '?'));
+                            $inner->whereRaw("LOWER(TRIM(COALESCE(section_name, ''))) IN ({$placeholders})", $normalizedSections);
                         }
                     });
                 }

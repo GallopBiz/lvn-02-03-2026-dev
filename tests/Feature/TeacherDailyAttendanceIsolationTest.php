@@ -48,6 +48,11 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
                 $this->role = $role;
                 $this->employee_id = $empId;
             }
+
+            public function hasRole($roles, ?string $guard = null): bool
+            {
+                return false;
+            }
         };
     }
 
@@ -830,5 +835,126 @@ class TeacherDailyAttendanceIsolationTest extends TestCase
         ]);
         $res = $controller->checkMarked($req)->getData(true);
         $this->assertFalse($res['already_marked'], 'Class 07 (class_id=10) must not collide with Class 10.');
+    }
+
+    public function test_class_teacher_sees_and_can_edit_admin_imported_attendance_for_own_section_only()
+    {
+        $this->withoutMiddleware([\App\Http\Middleware\CheckMenuPermission::class]);
+
+        $class06Kautilya = Classes::where('class_name', '06')->where('section_name', 'Kautilya')->first()
+            ?: Classes::firstOrCreate(['class_name' => '06', 'section_name' => 'Kautilya']);
+        $class06Ramanujan = Classes::where('class_name', '06')->where('section_name', 'Ramanujan')->first()
+            ?: Classes::firstOrCreate(['class_name' => '06', 'section_name' => 'Ramanujan']);
+        $class06Aryabhatta = Classes::where('class_name', '06')->where('section_name', 'Aryabhatta')->first()
+            ?: Classes::firstOrCreate(['class_name' => '06', 'section_name' => 'Aryabhatta']);
+
+        $teacherRamanujan = $this->createTeacher(334, 'Teacher PC_334', 'Academic');
+        TeacherSubject::where('teacher_id', 334)->delete();
+        // Assigned via class_name / primary class row id (e.g. 9) while attendance uses section class row id (e.g. 29)
+        TeacherSubject::create([
+            'teacher_id' => 334,
+            'class_id' => (string) $class06Kautilya->id,
+            'section_name' => 'Ramanujan',
+            'role' => 'Class Teacher',
+            'is_delete' => 0,
+        ]);
+
+        Attendance::whereDate('attendance_date', '2026-09-07')
+            ->where('class_name', '06')
+            ->delete();
+
+        $ramanujanImported = Attendance::create([
+            'Teacher_id' => null,
+            'class_id' => (string) $class06Ramanujan->id,
+            'class_name' => '06',
+            'section_name' => 'Ramanujan',
+            'attendance_date' => '2026-09-07',
+            'academic_session' => '2026-2027',
+            'total_students' => 10,
+            'present_count' => 10,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+
+        $aryabhattaOther = Attendance::create([
+            'Teacher_id' => null,
+            'class_id' => (string) $class06Aryabhatta->id,
+            'class_name' => '06',
+            'section_name' => 'Aryabhatta',
+            'attendance_date' => '2026-09-07',
+            'academic_session' => '2026-2027',
+            'total_students' => 10,
+            'present_count' => 9,
+            'absent_count' => 1,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+
+        $this->actingAs($teacherRamanujan, 'staff');
+        session(['auth_portal' => 'staff']);
+
+        $pageRes = $this->get(route('dailyattandence', [
+            'date' => '2026-09-07',
+            'class_id' => (string) $class06Kautilya->id,
+            'section_name' => 'Ramanujan',
+            'academic_session' => '2026-2027',
+        ]));
+
+        $pageRes->assertStatus(200);
+        $recentIds = $pageRes->viewData('recentAttendance')->pluck('id')->all();
+        $this->assertContains($ramanujanImported->id, $recentIds, 'Class teacher must see unattributed/admin-imported attendance for own section.');
+        $this->assertNotContains($aryabhattaOther->id, $recentIds, 'Class teacher must NOT see another section attendance.');
+        $this->assertNotNull($pageRes->viewData('existingAttendance'));
+
+        // Edit page for that attendance must open (not 404)
+        $editRes = $this->get(route('dailyattandenceUpdate', $ramanujanImported->id));
+        $editRes->assertStatus(200);
+
+        // Editing another section's attendance must still be 404
+        $otherEditRes = $this->get(route('dailyattandenceUpdate', $aryabhattaOther->id));
+        $otherEditRes->assertStatus(404);
+    }
+
+    public function test_duplicate_check_respects_academic_session_when_provided()
+    {
+        $class06 = Classes::where('class_name', '06')->where('section_name', 'Ramanujan')->first()
+            ?: Classes::firstOrCreate(['class_name' => '06', 'section_name' => 'Ramanujan']);
+
+        Attendance::whereDate('attendance_date', '2026-09-07')
+            ->where('class_name', '06')
+            ->delete();
+
+        Attendance::create([
+            'Teacher_id' => 334,
+            'class_id' => (string) $class06->id,
+            'class_name' => '06',
+            'section_name' => 'Ramanujan',
+            'attendance_date' => '2026-09-07',
+            'academic_session' => '2025-2026',
+            'total_students' => 10,
+            'present_count' => 10,
+            'absent_count' => 0,
+            'leave_count' => 0,
+            'is_delete' => 0,
+        ]);
+
+        $controller = app(AttendanceController::class);
+
+        $diffSessionReq = Request::create(route('dailyattandence.check-marked'), 'GET', [
+            'date' => '2026-09-07',
+            'class_id' => (string) $class06->id,
+            'section_name' => 'Ramanujan',
+            'academic_session' => '2026-2027',
+        ]);
+        $this->assertFalse($controller->checkMarked($diffSessionReq)->getData(true)['already_marked']);
+
+        $sameSessionReq = Request::create(route('dailyattandence.check-marked'), 'GET', [
+            'date' => '2026-09-07',
+            'class_id' => (string) $class06->id,
+            'section_name' => 'Ramanujan',
+            'academic_session' => '2025-2026',
+        ]);
+        $this->assertTrue($controller->checkMarked($sameSessionReq)->getData(true)['already_marked']);
     }
 }
