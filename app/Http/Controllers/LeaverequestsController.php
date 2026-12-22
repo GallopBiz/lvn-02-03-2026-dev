@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
 use App\Services\Hrms\CasualLeaveBalanceService;
+use App\Services\Hrms\ConsecutiveLeavePayrollService;
 
 
 class LeaverequestsController extends Controller
@@ -277,6 +278,18 @@ class LeaverequestsController extends Controller
             }
         }
 
+        $consecutiveService = app(ConsecutiveLeavePayrollService::class);
+        $isTempPaidOverLimit = false;
+        $tempPaidToDeduct = 0.0;
+        if (!$isLwp && !$isHalfDay && $leaveType && $leaveType->is_paid && $consecutiveService->isTemporaryStaff($employee)) {
+            $spanInfo = $consecutiveService->evaluateContiguousPaidRequestSpan((int) $employeeId, $startDate, $endDate);
+            if ($spanInfo['total_days'] > ConsecutiveLeavePayrollService::CONTINUOUS_LEAVE_THRESHOLD_DAYS) {
+                $isTempPaidOverLimit = true;
+                $remainingCap = max(0.0, 1.0 - (float) $spanInfo['already_deducted_paid']);
+                $tempPaidToDeduct = round(min((float) ($leaveBalance ? $leaveBalance->balance : 0), $remainingCap), 1);
+            }
+        }
+
         // For all leave types except LWP / Leave Application:
         // If available leave balance is zero, staff should not be allowed to submit a leave request.
         if (!$isLwp) {
@@ -290,7 +303,7 @@ class LeaverequestsController extends Controller
                 return back()->withInput()->with('error', 'You do not have any available leave balance for this leave type. Please submit a Leave Application instead.');
             }
 
-            if (!$isHalfDay && $availableBalance < $daysRequested) {
+            if (!$isHalfDay && !$isTempPaidOverLimit && $availableBalance < $daysRequested) {
                 Log::warning('Insufficient leave balance.', [
                     'available_balance' => $availableBalance,
                     'required' => $daysRequested
@@ -324,6 +337,8 @@ class LeaverequestsController extends Controller
             $leaveType,
             $daysRequested,
             $isHalfDay,
+            $isTempPaidOverLimit,
+            $tempPaidToDeduct,
             $employeeId,
             $leaveTypeId,
             $request,
@@ -331,6 +346,11 @@ class LeaverequestsController extends Controller
         ) {
             if ($isHalfDay && $leaveType && $leaveType->is_paid) {
                 $clDaysDeducted = app(CasualLeaveBalanceService::class)->deduct($employee, 0.5);
+            } elseif ($isTempPaidOverLimit && $leaveType && $leaveType->is_paid && $leaveBalance) {
+                $leaveBalance->balance = round(max(0.0, (float) $leaveBalance->balance - $tempPaidToDeduct), 1);
+                $leaveBalance->save();
+                $clDaysDeducted = $tempPaidToDeduct;
+                Log::info('Temporary staff >5 days continuous leave: deducted capped paid day.', ['deducted' => $clDaysDeducted, 'new_balance' => $leaveBalance->balance]);
             } elseif ($leaveType && $leaveType->is_paid && $leaveBalance) {
                 $leaveBalance->balance -= $daysRequested;
                 $leaveBalance->save();
@@ -483,7 +503,7 @@ class LeaverequestsController extends Controller
             return redirect()->route('leaverequests')->with('error', "Backdate leave applications are not allowed for {$leaveType->name}.");
         }
 
-        if ($originalIsHalfDay || $isHalfDay) {
+        if ($originalIsHalfDay || $isHalfDay || $leaveRequest->cl_days_deducted !== null) {
             try {
                 DB::transaction(function () use (
                     $employeeId,
@@ -496,6 +516,8 @@ class LeaverequestsController extends Controller
                     $isHalfDay,
                     $originalDays,
                     $daysRequested,
+                    $startDate,
+                    $endDate,
                     $request,
                     $leaveTypeId
                 ) {
@@ -521,12 +543,15 @@ class LeaverequestsController extends Controller
                             }
                         }
                     } elseif ($originalLeaveType && $originalLeaveType->is_paid) {
+                        $refundAmount = $leaveRequest->cl_days_deducted !== null
+                            ? (float) $leaveRequest->cl_days_deducted
+                            : (float) $originalDays;
                         $oldBalance = HrmsEmployeeLeaveBalance::where('employee_id', $employeeId)
                             ->where('leave_type_id', $leaveRequest->leave_type_id)
                             ->lockForUpdate()
                             ->first();
                         if ($oldBalance) {
-                            $oldBalance->balance = round((float) $oldBalance->balance + $originalDays, 1);
+                            $oldBalance->balance = round((float) $oldBalance->balance + $refundAmount, 1);
                             $oldBalance->save();
                         }
                     }
@@ -535,14 +560,26 @@ class LeaverequestsController extends Controller
                     if ($isHalfDay) {
                         $clDaysDeducted = app(CasualLeaveBalanceService::class)->deduct($employee, 0.5);
                     } elseif ($leaveType->is_paid) {
+                        $consecutiveService = app(ConsecutiveLeavePayrollService::class);
                         $newBalance = HrmsEmployeeLeaveBalance::where('employee_id', $employeeId)
                             ->where('leave_type_id', $leaveTypeId)
                             ->lockForUpdate()
                             ->first();
-                        if (!$newBalance || (float) $newBalance->balance < $daysRequested) {
+                        $isTempPaidOverLimit = false;
+                        $deductAmount = (float) $daysRequested;
+                        if ($consecutiveService->isTemporaryStaff($employee)) {
+                            $spanInfo = $consecutiveService->evaluateContiguousPaidRequestSpan((int) $employeeId, $startDate, $endDate, (int) $leaveRequest->id);
+                            if ($spanInfo['total_days'] > ConsecutiveLeavePayrollService::CONTINUOUS_LEAVE_THRESHOLD_DAYS) {
+                                $isTempPaidOverLimit = true;
+                                $remainingCap = max(0.0, 1.0 - (float) $spanInfo['already_deducted_paid']);
+                                $deductAmount = round(min((float) ($newBalance ? $newBalance->balance : 0), $remainingCap), 1);
+                                $clDaysDeducted = $deductAmount;
+                            }
+                        }
+                        if (!$newBalance || (!$isTempPaidOverLimit && (float) $newBalance->balance < $deductAmount)) {
                             throw new \DomainException('Insufficient leave balance.');
                         }
-                        $newBalance->balance = round((float) $newBalance->balance - $daysRequested, 1);
+                        $newBalance->balance = round(max(0.0, (float) $newBalance->balance - $deductAmount), 1);
                         $newBalance->save();
                     }
 
