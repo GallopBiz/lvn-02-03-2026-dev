@@ -393,6 +393,7 @@
                                       <input type="hidden" name="student_id" value="{{ $student_data->id }}">
                                       <input type="hidden" name="class_name" value="{{ $student_data->class_name }}">
                                       <input type="hidden" name="due_upto" value="{{ $row['due_date'] }}">
+                                      <input type="hidden" name="challan_id" value="{{ $row['challan_id'] ?? '' }}">
                                       <button type="submit" class="btn btn-primary btn-sm removeItem">View</button>
                                     </form>
                                     @if(!empty($row['challan_id']))

@@ -104,6 +104,20 @@ $next_voucher_no = $next_voucher_no[0]->Auto_increment ?? 1;
             })
             ->where('id',$request->post('student_id'))
             ->first();//Student_registration::where('id',$request->post('student_id'))->first();
+        if (!$result) {
+            return json_encode([
+                'formno' => '',
+                'student_name' => '',
+                'fathername' => '',
+                'scholar_no' => '',
+                'adm_dt' => '',
+                'class_name' => '',
+                'fee_commitment_remarks' => '',
+                'due_upto' => [],
+                'siblings' => '0',
+                'course_fees_head_orders_list_arr' => [],
+            ]);
+        }
         $due_chart_data = DB::connection('dynamic')->table('feesreceiptchallan')->select('str_json')->where('student_id',$request->post('student_id'))->first();//Feesreceiptchallan::select('str_json')->where('student_id',$request->post('student_id'))->first();
 
         $due_dates = DB::connection('dynamic')->table('course_fees_structure_master')->select('json_str')->where('class_name','=',$result->class_name)->first();
@@ -116,8 +130,10 @@ $next_voucher_no = $next_voucher_no[0]->Auto_increment ?? 1;
        $course_fees_head_orders_list_arr = DB::connection('dynamic')->table('course_fees_head_master')->select('ac_head_name')->orderBy('order','ASC')->get();
 
        $arr = json_decode($result->json_str,1);
+       $arr = is_array($arr) ? $arr : [];
     //    print_r($arr['is_sibling_applied_for_admission']);die();
         $result1 = [];
+        $data = [];
         $data2 = [];
         foreach($arr as $k => $ar){
 
@@ -204,10 +220,16 @@ $next_voucher_no = $next_voucher_no[0]->Auto_increment ?? 1;
         $generate_due_j = json_decode($generate_due->json_str,1);
         $generate_due_chat_ar = json_decode($generate_due_j[0]['json_str'], true);
         $adjStudentId = (int) $request->post('student_id');
-        $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
-        if (is_array($generate_due_chat_ar) && $adjustmentService->hasActiveAdjustments($adjStudentId, 'dynamic')) {
-            $paidMap = $adjustmentService->getPaidMapByHeadTerm($adjStudentId, 'dynamic');
-            $generate_due_chat_ar = $adjustmentService->applyToStructureArray($adjStudentId, $generate_due_chat_ar, 'dynamic', $paidMap);
+        if (is_array($generate_due_chat_ar) && class_exists(\App\Services\Fees\StudentFeeAdjustmentService::class)) {
+            try {
+                $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+                if ($adjustmentService->hasActiveAdjustments($adjStudentId, 'dynamic')) {
+                    $paidMap = $adjustmentService->getPaidMapByHeadTerm($adjStudentId, 'dynamic');
+                    $generate_due_chat_ar = $adjustmentService->applyToStructureArray($adjStudentId, $generate_due_chat_ar, 'dynamic', $paidMap);
+                }
+            } catch (\Throwable $e) {
+                // Skip custom adjustments if service/tables are unavailable on target environment
+            }
         }
         $generate_due_chat = is_array($generate_due_chat_ar)
             ? json_decode(json_encode($generate_due_chat_ar))
@@ -354,168 +376,406 @@ $next_voucher_no = $next_voucher_no[0]->Auto_increment ?? 1;
     }
 
     public function get_student_fees_struct_view(Request $request){
-
-        $generate_due = DB::connection('dynamic')->table('generate_duechartstatus')->where('student_id','=',$request->post('student_id'))->first();
-        $generate_due_j = json_decode($generate_due->json_str,1);
-        $generate_due_chat_ar = json_decode($generate_due_j[0]['json_str'], true);
         $adjStudentId = (int) $request->post('student_id');
-        $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
-        if (is_array($generate_due_chat_ar) && $adjustmentService->hasActiveAdjustments($adjStudentId, 'dynamic')) {
-            $paidMap = $adjustmentService->getPaidMapByHeadTerm($adjStudentId, 'dynamic');
-            $generate_due_chat_ar = $adjustmentService->applyToStructureArray($adjStudentId, $generate_due_chat_ar, 'dynamic', $paidMap);
+        $studentRecord = DB::connection('dynamic')->table('student_registration')
+            ->select('class_name')
+            ->where('id', $adjStudentId)
+            ->first();
+
+        $dueQuery = DB::connection('dynamic')->table('generate_duechartstatus')
+            ->where('student_id', '=', $adjStudentId);
+        if (\Illuminate\Support\Facades\Schema::connection('dynamic')->hasColumn('generate_duechartstatus', 'is_delete')) {
+            $dueQuery->where(function ($q) {
+                $q->whereNull('is_delete')->orWhere('is_delete', 0);
+            });
+        }
+        $dueRows = $dueQuery->orderByDesc('id')->get();
+        if ($dueRows->count() > 1 && $studentRecord && !empty($studentRecord->class_name)
+            && \Illuminate\Support\Facades\Schema::connection('dynamic')->hasColumn('generate_duechartstatus', 'class_name')) {
+            $studentClass = trim((string) $studentRecord->class_name);
+            $classMatched = $dueRows->filter(function ($row) use ($studentClass) {
+                $rowClass = trim((string) ($row->class_name ?? ''));
+                return strcasecmp($rowClass, $studentClass) === 0
+                    || ltrim($rowClass, '0') === ltrim($studentClass, '0');
+            })->values();
+            if ($classMatched->isNotEmpty()) {
+                $dueRows = $classMatched;
+            }
+        }
+        $generate_due = $dueRows->first();
+
+        $generate_due_chat_ar = null;
+        if ($generate_due && !empty($generate_due->json_str)) {
+            $generate_due_j = json_decode($generate_due->json_str, true);
+            if (!empty($generate_due_j[0]['json_str'])) {
+                $generate_due_chat_ar = json_decode($generate_due_j[0]['json_str'], true);
+            } elseif (is_array($generate_due_j) && isset($generate_due_j['fees'])) {
+                $generate_due_chat_ar = $generate_due_j;
+            }
+        }
+
+        if (is_array($generate_due_chat_ar) && class_exists(\App\Services\Fees\StudentFeeAdjustmentService::class)) {
+            try {
+                $adjustmentService = app(\App\Services\Fees\StudentFeeAdjustmentService::class);
+                if ($adjustmentService->hasActiveAdjustments($adjStudentId, 'dynamic')) {
+                    $paidMap = $adjustmentService->getPaidMapByHeadTerm($adjStudentId, 'dynamic');
+                    $generate_due_chat_ar = $adjustmentService->applyToStructureArray($adjStudentId, $generate_due_chat_ar, 'dynamic', $paidMap);
+                }
+            } catch (\Throwable $e) {
+                // Skip custom adjustments if service/tables are unavailable on target environment
+            }
         }
         $generate_due_chat = is_array($generate_due_chat_ar)
             ? json_decode(json_encode($generate_due_chat_ar))
-            : json_decode($generate_due_j[0]['json_str']);
+            : null;
 
-        $due_chart_data = DB::connection('dynamic')->table('feesreceiptchallan')->select('str_json')->where('student_id','=',$request->post('student_id'))->where('due_upto','=',$request->post('date'))->get();
-        $all_value_s = DB::connection('dynamic')->table('feesreceiptchallan')->select('str_json')->where('student_id','=',$request->post('student_id'))->where('due_upto','=',$request->post('date'))->get();
-        
+        // Fetch ALL active (non-deleted) challans so cumulative payments match get_student_fees_struct
+        $allStudentChallans = DB::connection('dynamic')->table('feesreceiptchallan')
+            ->select('id', 'due_upto', 'str_json')
+            ->where('student_id', '=', $adjStudentId)
+            ->where(function ($q) {
+                $q->whereNull('is_delete')->orWhere('is_delete', 0);
+            })
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $challanIdFilter = $request->post('challan_id');
+        $dateFilter = $request->post('date');
+        $selectedChallans = $allStudentChallans;
+        if (!empty($challanIdFilter)) {
+            $matchedById = $allStudentChallans->where('id', (int) $challanIdFilter);
+            if ($matchedById->isNotEmpty()) {
+                $selectedChallans = $matchedById;
+            }
+        } elseif (!empty($dateFilter)) {
+            $matchedByDate = $allStudentChallans->where('due_upto', $dateFilter);
+            if ($matchedByDate->isNotEmpty()) {
+                $selectedChallans = $matchedByDate;
+            }
+        }
+
         $data2 = [];
         $advance_received = 0;
-        // print_r($due_chart_data);
-        if(!empty($due_chart_data)){
-            
-            $json_str_arr = json_decode($due_chart_data,1);
-            $json_all_value = json_decode($all_value_s,1);
-            // $decode_json = json_decode('{"head_name":"ADMISSION FEES,ALUMNI FEES,CUATION MONEY","head_due_amount":"3000,1050,2000","head_rec_ammount":"3000,,","term_str":"1st,1st,1st","head_to_date":"2023-08-10,2023-08-10,2023-08-10","head_due_date":"2023-08-24,2023-08-24,2023-08-24","name_father":"Balram Prajapat","name_classsection":null,"name_admdt":"2023-07-18T09:29:21.000000Z","name_formno":"7303","name_scholarno":null,"feestype":"0","total_dueamount":null,"fee_commitment_remarks":null,"received_amount_details_remarks":null,"by_cash":"3000","late_fees_rate":"23434","late_fees_rate_due":null,"late_fees_rate_received":null,"payment_by_select":null,"late_fees_waive_off_due":null,"late_fees_waive_off_received":null,"from_employee":null,"old_advance_fees_due":null,"old_advance_fees_received":null,"from_party":null,"transfer_to_party":null,"late_fees_on_posting_due":null,"late_fees_on_posting_received":null,"advance_due":null,"advance_received":null,"late_fees_account":null,"advance_fees_account":null}',1);
-            $result = [];
-            $demoIndex = 1;
-            foreach($json_all_value as $json_str){
-                $objs = json_decode($json_str['str_json'],1);
-                $paymentGatewayTxnId = "";
-                $settlement_date = "";
-                if(isset($objs['challan_id'])){
-                    $paymentGatewayData = DB::connection('dynamic')->table('student_online_fee_payments')
+        $discount = [];
+        $all_value = [
+            'by_cash' => 0,
+            'payment_by_select' => '',
+            'payment_date' => '',
+            'settlement_date' => '',
+            'payment_gateway_txn_id' => '',
+            'received_amount_details_remarks' => '',
+            'fee_commitment_remarks' => '',
+            'total_received' => 0,
+            'balance_f' => 0,
+            'late_fees_rate_due' => 0,
+            'late_fees_rate_received' => 0,
+            'late_fees_waive_off_due' => 0,
+            'old_advance_fees_due' => 0,
+            'old_advance_fees_received' => 0,
+            'sub_total_due' => 0,
+            'sub_total_received' => 0,
+            'late_fees_on_posting_due' => 0,
+            'late_fees_on_posting_received' => 0,
+            'advance_received' => 0,
+            'grand_total_due' => 0,
+            'grand_total_received' => 0,
+            'balance_due' => 0,
+            'late_fees_account' => 0,
+            'advance_fees_account' => 0,
+        ];
+
+        foreach ($selectedChallans as $challanRow) {
+            $objs = json_decode($challanRow->str_json ?? '', true);
+            if (!is_array($objs)) {
+                continue;
+            }
+            $paymentGatewayTxnId = "";
+            $settlement_date = "";
+            if (!empty($objs['challan_id'])) {
+                $paymentGatewayData = DB::connection('dynamic')->table('student_online_fee_payments')
                     ->where('transaction_id', $objs['challan_id'])
                     ->select('payment_gateway_transaction_id', 'settlement_date')
                     ->first();
-                    $paymentGatewayTxnId = $paymentGatewayData->payment_gateway_transaction_id;
-                    $settlement_date = $paymentGatewayData->settlement_date;
-                }
-                $all_value = [
-                    'by_cash' => $objs['by_cash'],
-                    // 'payment_by' => $json_str_json['payment_by'],
-                    'payment_by_select' => $objs['payment_by_select'],
-                    'payment_date' => $objs['payment_date'],
-                    'settlement_date' => $settlement_date,
-                    'payment_gateway_txn_id' => $paymentGatewayTxnId,
-                    'received_amount_details_remarks' => $this->cleanDecimal(isset($objs['received_amount_details_remarks']) ? $objs['received_amount_details_remarks'] : ""),
-                    'fee_commitment_remarks' => $this->cleanDecimal(isset($objs['fee_commitment_remarks']) ? $objs['fee_commitment_remarks'] : ""),
-                    'total_received' => isset($objs['total_received']) ? $objs['total_received'] : $objs['sub_total_received'],
-                    'balance_f' => isset($objs['balance_f']) ? $objs['balance_f'] : 0,
-                    'late_fees_rate_due' => isset($objs['late_fees_rate_due']) ? $objs['late_fees_rate_due'] : 0,
-                    'late_fees_rate_received' => isset($objs['late_fees_rate_received']) ? $objs['late_fees_rate_received'] : 0,
-                    'late_fees_waive_off_due' => isset($objs['late_fees_waive_off_due']) ? $objs['late_fees_waive_off_due'] : 0,
-                    'old_advance_fees_due' => isset($objs['old_advance_fees_due']) ? $objs['old_advance_fees_due'] : 0,
-                    'old_advance_fees_received' => isset($objs['old_advance_fees_received']) ? $objs['old_advance_fees_received'] : 0,
-                    'sub_total_due' => $objs['sub_total_due'],
-                    'sub_total_received' => $objs['sub_total_received'],
-                    'late_fees_on_posting_due' => isset($objs['late_fees_on_posting_due']) ? $objs['late_fees_on_posting_due'] : 0,
-                    'late_fees_on_posting_received' => isset($objs['late_fees_on_posting_received']) ? $objs['late_fees_on_posting_received'] : 0,
-                    'advance_received' => $objs['advance_received'],
-                    'grand_total_due' => $objs['grand_total_due'],
-                    'grand_total_received' => isset($objs['grand_total_received']) ? $objs['grand_total_received'] : $objs['sub_total_due'],
-                    'balance_due' => isset($objs['balance_due']) ? $objs['balance_due'] : 0,
-                    'late_fees_account' => isset($objs['late_fees_account']) ? $objs['late_fees_account'] : 0,
-                    'advance_fees_account' => isset($objs['advance_fees_account']) ? $objs['advance_fees_account'] : 0,
-                ];
+                $paymentGatewayTxnId = $paymentGatewayData->payment_gateway_transaction_id ?? "";
+                $settlement_date = $paymentGatewayData->settlement_date ?? "";
             }
+            $subTotalReceived = $objs['sub_total_received'] ?? 0;
+            $subTotalDue = $objs['sub_total_due'] ?? 0;
+            $all_value = [
+                'by_cash' => $objs['by_cash'] ?? 0,
+                'payment_by_select' => $objs['payment_by_select'] ?? '',
+                'payment_date' => $objs['payment_date'] ?? '',
+                'settlement_date' => $settlement_date,
+                'payment_gateway_txn_id' => $paymentGatewayTxnId,
+                'received_amount_details_remarks' => $this->cleanDecimal($objs['received_amount_details_remarks'] ?? ''),
+                'fee_commitment_remarks' => $this->cleanDecimal($objs['fee_commitment_remarks'] ?? ''),
+                'total_received' => $objs['total_received'] ?? $subTotalReceived,
+                'balance_f' => $objs['balance_f'] ?? 0,
+                'late_fees_rate_due' => $objs['late_fees_rate_due'] ?? 0,
+                'late_fees_rate_received' => $objs['late_fees_rate_received'] ?? 0,
+                'late_fees_waive_off_due' => $objs['late_fees_waive_off_due'] ?? 0,
+                'old_advance_fees_due' => $objs['old_advance_fees_due'] ?? 0,
+                'old_advance_fees_received' => $objs['old_advance_fees_received'] ?? 0,
+                'sub_total_due' => $subTotalDue,
+                'sub_total_received' => $subTotalReceived,
+                'late_fees_on_posting_due' => $objs['late_fees_on_posting_due'] ?? 0,
+                'late_fees_on_posting_received' => $objs['late_fees_on_posting_received'] ?? 0,
+                'advance_received' => $objs['advance_received'] ?? 0,
+                'grand_total_due' => $objs['grand_total_due'] ?? $subTotalDue,
+                'grand_total_received' => $objs['grand_total_received'] ?? $subTotalReceived,
+                'balance_due' => $objs['balance_due'] ?? 0,
+                'late_fees_account' => $objs['late_fees_account'] ?? 0,
+                'advance_fees_account' => $objs['advance_fees_account'] ?? 0,
+            ];
+        }
 
-            foreach($json_str_arr as $json_str){
-                $json_str_json = json_decode($json_str['str_json'],1);
-                // $head_names = explode(',', $json_str_json['head_name']);
+        // Sum cumulative paid amounts per (head_name, term_str) across all non-deleted challans
+        $paid_keys = [];
+        $selected_keys = [];
+        foreach ($selectedChallans as $selRow) {
+            $selJson = json_decode($selRow->str_json ?? '', true);
+            if (!is_array($selJson)) {
+                continue;
+            }
+            $selHeads = !empty($selJson['head_name']) ? explode(',', (string) $selJson['head_name']) : [];
+            $selTerms = isset($selJson['term_str']) ? explode(',', (string) $selJson['term_str']) : [];
+            for ($si = 0; $si < count($selHeads); $si++) {
+                $sHead = trim((string) ($selHeads[$si] ?? ''));
+                $sTerm = trim((string) ($selTerms[$si] ?? ''));
+                if ($sHead !== '') {
+                    $selected_keys[strtoupper($sHead) . '-' . $sTerm] = true;
+                }
+            }
+        }
 
-                $head_names = !empty($json_str_json['head_name']) ? explode(',', $json_str_json['head_name']) : [];
-
-                
-                $head_due_amount = explode(',', $json_str_json['head_due_amount']);
-                $head_rec_ammount = explode(',', $json_str_json['head_rec_ammount']);
-                $term_str = explode(',', $json_str_json['term_str']);
-                $head_to_date = explode(',', $json_str_json['head_to_date']);
-                $head_due_date = explode(',', $json_str_json['head_due_date']);
+        foreach ($allStudentChallans as $challanRow) {
+            $json_str_json = json_decode($challanRow->str_json ?? '', true);
+            if (!is_array($json_str_json)) {
+                continue;
+            }
+            if (!empty($json_str_json['discount'])) {
+                $discount = $json_str_json['discount'];
+            }
+            if (isset($json_str_json['advance_received']) && $json_str_json['advance_received'] !== '' && $json_str_json['advance_received'] !== null) {
                 $advance_received = $json_str_json['advance_received'];
-                for ($i = 0; $i < count($head_names); $i++) {
-                    if($head_due_amount[$i] === $head_rec_ammount[$i]){
-                        $demoData = [
-                            "head_name" => $head_names[$i],
-                            "head_due_amount" => $head_due_amount[$i],
-                            "head_rec_ammount" => $head_rec_ammount[$i],
-                            "term_str" => $term_str[$i],
-                            "head_to_date" => $head_to_date[$i],
-                            "head_due_date" => $head_due_date[$i],
-                        ];
-                    } else {
-                        $demoData = [
-                            "head_name" => $head_names[$i],
-                            "head_due_amount" => $head_due_amount[$i],
-                            "head_rec_ammount" => $head_rec_ammount[$i],
-                            "term_str" => $term_str[$i],
-                            "head_to_date" => $head_to_date[$i],
-                            "head_due_date" => $head_due_date[$i],
-                        ];
-                        
-                    }
-                    $demoIndex++;
-                    $result[$demoIndex] = $demoData;
-                    $demoIndex++;
-                }
-                
             }
-            $uniqueData = [];
 
-            foreach ($result as $key => $value) {
-                $headName = $value['head_name'].'_'.$value['term_str'];
-                $headRecAmount = $value['head_rec_ammount'];
-            
-                if (!isset($uniqueData[$headName])) {
-                    $uniqueData[$headName] = [
-                        "head_name" => $value['head_name'],
-                        "head_due_amount" => $value['head_due_amount'],
-                        "term_str" => $value['term_str'],
-                        "head_to_date" => $value['head_to_date'],
-                        "head_due_date" => $value['head_due_date'],
-                        'head_rec_ammount' => 0,
+            $head_names = !empty($json_str_json['head_name']) ? explode(',', (string) $json_str_json['head_name']) : [];
+            $head_due_amount = isset($json_str_json['head_due_amount']) ? explode(',', (string) $json_str_json['head_due_amount']) : [];
+            $head_rec_ammount = isset($json_str_json['head_rec_ammount']) ? explode(',', (string) $json_str_json['head_rec_ammount']) : [];
+            $term_str = isset($json_str_json['term_str']) ? explode(',', (string) $json_str_json['term_str']) : [];
+            $head_to_date = isset($json_str_json['head_to_date']) ? explode(',', (string) $json_str_json['head_to_date']) : [];
+            $head_due_date = isset($json_str_json['head_due_date']) ? explode(',', (string) $json_str_json['head_due_date']) : [];
+
+            for ($i = 0; $i < count($head_names); $i++) {
+                $hName = trim((string) ($head_names[$i] ?? ''));
+                $hTerm = trim((string) ($term_str[$i] ?? ''));
+                if ($hName === '') {
+                    continue;
+                }
+                $key = strtoupper($hName) . '-' . $hTerm;
+                if (!isset($paid_keys[$key])) {
+                    $paid_keys[$key] = [
+                        'head_name' => $hName,
+                        'head_due_amount' => (float) ($head_due_amount[$i] ?? 0),
+                        'term_str' => $hTerm,
+                        'head_to_date' => $head_to_date[$i] ?? '',
+                        'head_due_date' => $head_due_date[$i] ?? '',
+                        'head_rec_ammount' => 0.0,
+                    ];
+                } else {
+                    $paid_keys[$key]['head_due_amount'] = max(
+                        (float) $paid_keys[$key]['head_due_amount'],
+                        (float) ($head_due_amount[$i] ?? 0)
+                    );
+                }
+                $recVal = $head_rec_ammount[$i] ?? '';
+                if ($recVal !== '' && $recVal !== null) {
+                    $paid_keys[$key]['head_rec_ammount'] += (float) $recVal;
+                }
+            }
+        }
+
+        // Compute legacy tuition percentage discount if any is recorded in challan discount metadata
+        $discountPercent = 0.0;
+        if (is_array($discount)) {
+            foreach ($discount as $discVal) {
+                if ($discVal !== null && $discVal !== '' && preg_match('/\d+(?:\.\d+)?/', (string) $discVal, $m)) {
+                    $discountPercent += (float) $m[0];
+                }
+            }
+        }
+
+        // Match each row in generate_due_chat_ar to compute true remaining per (head_name, term)
+        // and overall student remaining balance (consistent with get_student_fees_struct)
+        $totalFeesSum = 0.0;
+        $totalPaidSum = 0.0;
+        $totalRemainingSum = 0.0;
+        $remainingByKey = [];
+        $totalByKey = [];
+        $metaByKey = [];
+
+        $remainingPaidPool = [];
+        foreach ($paid_keys as $k => $pItem) {
+            $remainingPaidPool[$k] = (float) $pItem['head_rec_ammount'];
+        }
+
+        $matchedKeysInDueChart = [];
+        if (is_array($generate_due_chat_ar) && !empty($generate_due_chat_ar['fees'])) {
+            $count = count($generate_due_chat_ar['fees']);
+            $lastIndexForKey = [];
+            for ($i = 0; $i < $count; $i++) {
+                $h = strtoupper(trim((string) ($generate_due_chat_ar['account_name'][$i] ?? '')));
+                $t = trim((string) ($generate_due_chat_ar['term'][$i] ?? ''));
+                $lastIndexForKey[$h . '-' . $t] = $i;
+            }
+
+            for ($i = 0; $i < $count; $i++) {
+                $head_name = trim((string) ($generate_due_chat_ar['account_name'][$i] ?? ''));
+                $term = trim((string) ($generate_due_chat_ar['term'][$i] ?? ''));
+                $key = strtoupper($head_name) . '-' . $term;
+                $matchedKeysInDueChart[$key] = true;
+
+                $headTotal = (float) ($generate_due_chat_ar['fees'][$i] ?? 0);
+                $poolAvailable = $remainingPaidPool[$key] ?? 0.0;
+                $headDiscount = 0.0;
+                if (strtoupper($head_name) === 'TUITION FEES' && $poolAvailable > 0 && $discountPercent > 0) {
+                    $headDiscount = $headTotal * ($discountPercent / 100);
+                }
+                $netDueForRow = max(0.0, $headTotal - $headDiscount);
+
+                if (($lastIndexForKey[$key] ?? $i) === $i) {
+                    $headPaid = $poolAvailable;
+                } else {
+                    $headPaid = min($poolAvailable, $netDueForRow);
+                }
+                $remainingPaidPool[$key] = max(0.0, $poolAvailable - $headPaid);
+
+                $headRemaining = max(0.0, round($headTotal - $headPaid - ($headPaid > 0 ? $headDiscount : 0.0), 2));
+
+                $totalFeesSum += $headTotal;
+                $totalPaidSum += $headPaid;
+                $totalRemainingSum += $headRemaining;
+
+                $remainingByKey[$key] = ($remainingByKey[$key] ?? 0.0) + $headRemaining;
+                $totalByKey[$key] = ($totalByKey[$key] ?? 0.0) + $headTotal;
+                if (!isset($metaByKey[$key])) {
+                    $metaByKey[$key] = [
+                        'head_to_date' => $generate_due_chat_ar['fees_date'][$i] ?? '',
+                        'head_due_date' => $generate_due_chat_ar['due_date'][$i] ?? '',
                     ];
                 }
-            
-                // Calculate the total received amount for each head_name
-                if (!empty($headRecAmount)) {
-                    $uniqueData[$headName]['head_rec_ammount'] += (float) $headRecAmount;
-                }
             }
-
-            $finalUniqueData = array_values($uniqueData);
-
-            
-            // $head_names = explode(',', $json_str_arr['head_name']);
-            // $head_due_amount = explode(',', $json_str_arr['head_due_amount']);
-            // $head_rec_ammount = explode(',', $json_str_arr['head_rec_ammount']);
-            // $term_str = explode(',', $json_str_arr['term_str']);
-            // $head_to_date = explode(',', $json_str_arr['head_to_date']);
-            // $head_due_date = explode(',', $json_str_arr['head_due_date']);
-
-            // for ($i = 0; $i < count($head_names); $i++) {
-            //     if($head_due_amount[$i] === $head_rec_ammount[$i]){
-            //         $demoData = [
-            //             "head_name" => $head_names[$i],
-                        // "head_due_amount" => $head_due_amount[$i],
-                        // "head_rec_ammount" => $head_rec_ammount[$i],
-                        // "term_str" => $term_str[$i],
-                        // "head_to_date" => $head_to_date[$i],
-                        // "head_due_date" => $head_due_date[$i],
-            //         ];
-            //         $demoIndex++;
-            //     }
-            //     $result["Demo" . $demoIndex] = $demoData;
-            //     // $demoIndex++;
-            // }
-
-            $data2['due_chart_data']= $finalUniqueData;
         }
+
+        // Account for any paid/selected heads absent from generate_due_chat_ar (e.g. removed BUS FEES or LATE FEES)
+        foreach ($remainingPaidPool as $key => $unmatchedPaid) {
+            $alreadyMatched = isset($matchedKeysInDueChart[$key]);
+            if ($alreadyMatched && abs($unmatchedPaid) < 0.001) {
+                continue;
+            }
+            if (!$alreadyMatched && abs($unmatchedPaid) < 0.001 && !isset($selected_keys[$key])) {
+                continue;
+            }
+            $meta = $paid_keys[$key] ?? [];
+            $headTotal = max((float) ($meta['head_due_amount'] ?? 0), (float) $unmatchedPaid);
+            $headRemaining = max(0.0, round($headTotal - (float) $unmatchedPaid, 2));
+            $totalFeesSum += $headTotal;
+            $totalPaidSum += (float) $unmatchedPaid;
+            $totalRemainingSum += $headRemaining;
+            $remainingByKey[$key] = ($remainingByKey[$key] ?? 0.0) + $headRemaining;
+            $totalByKey[$key] = ($totalByKey[$key] ?? 0.0) + $headTotal;
+        }
+
+        // Build due_chart_data for the selected installment/challan(s) so paid installment details
+        // display accurately while head_due_amount & remaining_amount show the current remaining fee
+        $selectedInstallmentRows = [];
+        foreach ($selectedChallans as $selRow) {
+            $selJson = json_decode($selRow->str_json ?? '', true);
+            if (!is_array($selJson)) {
+                continue;
+            }
+            $selHeads = !empty($selJson['head_name']) ? explode(',', (string) $selJson['head_name']) : [];
+            $selDueAmounts = isset($selJson['head_due_amount']) ? explode(',', (string) $selJson['head_due_amount']) : [];
+            $selRecAmounts = isset($selJson['head_rec_ammount']) ? explode(',', (string) $selJson['head_rec_ammount']) : [];
+            $selTerms = isset($selJson['term_str']) ? explode(',', (string) $selJson['term_str']) : [];
+            $selToDates = isset($selJson['head_to_date']) ? explode(',', (string) $selJson['head_to_date']) : [];
+            $selDueDates = isset($selJson['head_due_date']) ? explode(',', (string) $selJson['head_due_date']) : [];
+
+            for ($si = 0; $si < count($selHeads); $si++) {
+                $sHead = trim((string) ($selHeads[$si] ?? ''));
+                $sTerm = trim((string) ($selTerms[$si] ?? ''));
+                if ($sHead === '') {
+                    continue;
+                }
+                $key = strtoupper($sHead) . '-' . $sTerm;
+                $recAmt = ($selRecAmounts[$si] ?? '') !== '' ? (float) $selRecAmounts[$si] : 0.0;
+                $dueAmt = ($selDueAmounts[$si] ?? '') !== '' ? (float) $selDueAmounts[$si] : 0.0;
+                if (!isset($selectedInstallmentRows[$key])) {
+                    $selectedInstallmentRows[$key] = [
+                        'head_name' => $sHead,
+                        'head_due_amount' => $dueAmt,
+                        'term_str' => $sTerm,
+                        'head_to_date' => trim((string) ($selToDates[$si] ?? ($metaByKey[$key]['head_to_date'] ?? ''))),
+                        'head_due_date' => trim((string) ($selDueDates[$si] ?? ($metaByKey[$key]['head_due_date'] ?? ''))),
+                        'head_rec_ammount' => 0.0,
+                    ];
+                } else {
+                    $selectedInstallmentRows[$key]['head_due_amount'] = max(
+                        (float) $selectedInstallmentRows[$key]['head_due_amount'],
+                        $dueAmt
+                    );
+                }
+                $selectedInstallmentRows[$key]['head_rec_ammount'] += $recAmt;
+            }
+        }
+
+        $hasPositiveInstallmentRow = false;
+        foreach ($selectedInstallmentRows as $instRow) {
+            if ((float) $instRow['head_rec_ammount'] > 0) {
+                $hasPositiveInstallmentRow = true;
+                break;
+            }
+        }
+
+        $new_due_chart = [];
+        foreach ($selectedInstallmentRows as $key => $instRow) {
+            if ($hasPositiveInstallmentRow && (float) $instRow['head_rec_ammount'] <= 0) {
+                continue;
+            }
+            $cumPaidForKey = (float) ($paid_keys[$key]['head_rec_ammount'] ?? $instRow['head_rec_ammount']);
+            $headRemaining = array_key_exists($key, $remainingByKey)
+                ? round((float) $remainingByKey[$key], 2)
+                : max(0.0, round(max((float) $instRow['head_due_amount'], $cumPaidForKey) - $cumPaidForKey, 2));
+
+            $new_due_chart[] = [
+                'head_name' => $instRow['head_name'],
+                'head_due_amount' => $headRemaining,
+                'head_total_amount' => $totalByKey[$key] ?? (float) $instRow['head_due_amount'],
+                'term_str' => $instRow['term_str'],
+                'head_to_date' => $instRow['head_to_date'],
+                'head_due_date' => $instRow['head_due_date'] !== '' ? $instRow['head_due_date'] : '-',
+                'head_rec_ammount' => (float) $instRow['head_rec_ammount'],
+                'cumulative_paid' => $cumPaidForKey,
+                'remaining_amount' => $headRemaining,
+            ];
+        }
+
+        $all_value['balance_f'] = $totalRemainingSum;
+        $all_value['balance_due'] = $totalRemainingSum;
+        $all_value['sub_total_due'] = $totalRemainingSum;
+        $all_value['grand_total_due'] = $totalRemainingSum;
+
+        $data2['due_chart_data'] = $new_due_chart;
+        $data2['discount'] = $discount;
         $data2['advance_received'] = $advance_received;
         $data2['generate_due_chat'] = $generate_due_chat;
         $data2['all_value'] = $all_value;
+        $data2['summary'] = [
+            'total_fees' => $totalFeesSum,
+            'total_paid' => $totalPaidSum,
+            'total_remaining' => $totalRemainingSum,
+        ];
         return json_encode($data2);
     }
 

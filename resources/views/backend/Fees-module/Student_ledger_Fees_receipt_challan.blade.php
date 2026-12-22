@@ -20,6 +20,7 @@
               <input type="hidden" id="student_id_led" class="disabled" value="<?php echo $data['student_id']; ?>">
               <input type="hidden" id="class_name_led" class="disabled" value="<?php echo $data['class_name']; ?>">
               <input type="hidden" id="due_upto_led" class="disabled" value="<?php echo $data['due_upto']; ?>">
+              <input type="hidden" id="challan_id_led" class="disabled" value="<?php echo $data['challan_id'] ?? ''; ?>">
               <?php //print_r($data); ?>
             </ul>
           </div>
@@ -442,10 +443,11 @@ function select_due_upto(ele){
     }
     
     var student_id = $('#student_id_led').val();
+    var challan_id = $('#challan_id_led').val();
     $(".head_table_body").empty();
     $.ajax({
         type : "POST",
-        data : {student_id:student_id,date:date},
+        data : {student_id:student_id,date:date,challan_id:challan_id},
         url : "{{ url('get_student_fees_struct_view') }}",
         headers : {'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')},
         dataType : 'json',
@@ -484,38 +486,32 @@ function select_due_upto(ele){
             if(data.all_value.settlement_date!=""){
                 $("#payment_settlement_details").append("<p>Settlement Date:"+data.all_value.settlement_date+"</p>")
             }
-            if (data.due_chart_data != 0) {
+            if (Array.isArray(data.due_chart_data) && data.due_chart_data.length > 0) {
                 var i = 0;
                 $.each(data.due_chart_data, function(key, value) {
-                    var headName = value.head_name;
-                    console.log(value.head_due_date);
+                    if (value && value.head_name){
+                        var recAmount = parseFloat(value.head_rec_ammount || 0);
+                        var remainingAmount = (value.remaining_amount !== undefined && value.remaining_amount !== null)
+                            ? parseFloat(value.remaining_amount)
+                            : parseFloat(value.head_due_amount || 0);
 
-                    if (value.head_due_date){
-                        // commented to check if student leder is visible 
-                        // if (value.head_due_amount == value.head_rec_ammount){
-                            var value_tuition = data.generate_due_chat.fees[i];
-                            var text_tuition = '';
-                            
-                            var row = $('<tr>');
-                            row.append(
-                            $('<td>').text(value.head_name)
-                                .append('<input type="hidden" value="' + value.head_name + '" class="form-control head_name" name="head_name[]">')
-                                .append('<input type="hidden" value="' + (value_tuition) + '" class="form-control head_due_amount_" id="head_due_amount_'+i+'" name="head_due_amount[]">')
-                                .append('<input type="hidden" value="' + value.head_due_date + '" class="form-control head_to_date" name="head_to_date[]">')
-                                .append('<input type="hidden" value="' + value.term_str + '" class="form-control term_str" name="term_str[]">')
-                                .append('<input type="hidden" value="' + value.head_to_date + '" class="form-control head_due_date" name="head_due_date[]">')
-                            );
+                        var row = $('<tr>');
+                        row.append(
+                        $('<td>').text(value.head_name)
+                            .append('<input type="hidden" value="' + value.head_name + '" class="form-control head_name" name="head_name[]">')
+                            .append('<input type="hidden" value="' + remainingAmount + '" class="form-control head_due_amount_" id="head_due_amount_'+i+'" name="head_due_amount[]">')
+                            .append('<input type="hidden" value="' + (value.head_to_date || '') + '" class="form-control head_to_date" name="head_to_date[]">')
+                            .append('<input type="hidden" value="' + (value.term_str || '') + '" class="form-control term_str" name="term_str[]">')
+                            .append('<input type="hidden" value="' + (value.head_due_date || '') + '" class="form-control head_due_date" name="head_due_date[]">')
+                        );
 
-                            row.append($('<td>').text(value_tuition));
-                            row.append($('<td>').html('<input type="text" id="head_rec_ammount_' + i + '" placeholder="received amount" name="head_rec_ammount[]" value="'+value.head_rec_ammount+'" class="form-control head_rec_ammount" disabled="true">'));
-                            row.append($('<td>').text(value.head_to_date));
-							row.append($('<td>').text(value.term_str));
-                            row.append($('<td>').text(value.head_due_date));
-                            $('.head_table_body').append(row);
-                        // }
+                        row.append($('<td>').text(remainingAmount));
+                        row.append($('<td>').html('<input type="text" id="head_rec_ammount_' + i + '" placeholder="received amount" name="head_rec_ammount[]" value="'+recAmount+'" class="form-control head_rec_ammount" disabled="true">'));
+                        row.append($('<td>').text(value.head_to_date || '-'));
+                        row.append($('<td>').text(value.term_str || '-'));
+                        row.append($('<td>').text(value.head_due_date || '-'));
+                        $('.head_table_body').append(row);
                     }
-                    
-                    
                     i++;
                 });
                 
@@ -537,7 +533,7 @@ function select_due_upto(ele){
                     // row.append($('<td>').text(data.due_chart_data.term_str[i]));
                     // row.append($('<td>').text(data.due_chart_data.head_to_date[i]));
                 // }
-            } else {
+            } else if (data.generate_due_chat && Array.isArray(data.generate_due_chat.account_name)) {
                 var description_text = '';
                 for (var i = 0; i < data.generate_due_chat.account_name.length; i++) {
                     
@@ -644,12 +640,15 @@ function select_due_upto(ele){
             
 
             var sum_main = 0;
-            $("input[name='head_due_amount[]']").each(function(){
-                if ($(this).val() !== '') {
-                    sum_main += parseInt($(this).val());
-                    // console.log(parseInt($(this).val()));
-                }
-            });
+            if (Array.isArray(data.due_chart_data) && data.due_chart_data.length > 0 && data.all_value && data.all_value.sub_total_due !== undefined) {
+                sum_main = parseFloat(data.all_value.sub_total_due || 0);
+            } else {
+                $("input[name='head_due_amount[]']").each(function(){
+                    if ($(this).val() !== '') {
+                        sum_main += parseInt($(this).val());
+                    }
+                });
+            }
     
             $("input[name='total_dueamount']").val(sum_main);
             $("input[name='hidden_total_dueamount']").val(sum_main);
