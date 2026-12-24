@@ -36,7 +36,6 @@ use App\Models\PayrollStaffAttendanceConfiguration;
 use App\Models\PayrollDepartmentAttendanceConfiguration;
 use App\Services\Hrms\ShiftResolver;
 use App\Services\Hrms\AttendancePayrollRules;
-use App\Services\Hrms\ConsecutiveLeavePayrollService;
 
 
 
@@ -452,6 +451,7 @@ class EmployeePayrollController extends Controller
 					if (!$isFullMonthLateSkipped && $lateComingCount >= 3) {
 						$lwp += floor($lateComingCount / 3);
 					}
+					$unApplyLeave = 0;
 					$workingDays = [];
 					$currentDate = $startDate->copy();
 					while ($currentDate->lte($endDate)) {
@@ -463,22 +463,100 @@ class EmployeePayrollController extends Controller
 					$attendanceDates = $biometricRequired
 						? $EmpAttandanceLog->pluck('log_date')->map(fn($d) => Carbon::parse($d)->format('Y-m-d'))->toArray()
 						: $workingDays;
-
-					$leaveEval = app(ConsecutiveLeavePayrollService::class)->evaluateMonthForPayroll(
-						$employee,
-						$startDate,
-						$endDate,
-						$holidayDates,
-						(bool) $biometricRequired,
-						$attendanceDates,
-						$deductibleFullDayLwpDates,
-						$deductibleHalfDayDates,
-						(float) $rejectedOrUnpaidHalfDays,
-						(float) $unapprovedHalfDaysFromBiometric,
-						false
-					);
-					$unApplyLeave = $leaveEval['unApplyLeave'];
-					$sandwichCoveredDays = $leaveEval['sandwichCoveredDays'];
+					$leaveDates = [];
+					foreach ($employee->leaveRequest as $lr) {
+						$lrStatus = strtolower(trim((string) $lr->status));
+						$lrIsHalfDay = in_array(strtolower(trim((string) $lr->is_half_day)), ['1', 'true', 'yes', 'on'], true);
+						if ($lrStatus === 'approved' && !$lrIsHalfDay && !$this->isLwpLeaveRequest($lr)) {
+							$period = Carbon::parse($lr->start_date)->toPeriod(Carbon::parse($lr->end_date));
+							foreach ($period as $d) {
+								$leaveDates[$d->format('Y-m-d')] = true;
+							}
+						}
+					}
+					$sandwichCoveredDays = 0;
+					$isTempStaff = false;
+					if (isset($employee->staffType->staff_type_name)) {
+						$isTempStaff = stripos($employee->staffType->staff_type_name, 'temp') !== false;
+					}
+					$clBalance = 0;
+					$clLeaveTypeId = 1;
+					if ($isTempStaff) {
+						$clLeaveTypeId = 5;
+					}
+					$clLeaveBalance = $employee->leaveBalances->where('leave_type_id', $clLeaveTypeId)->first();
+					if ($clLeaveBalance) {
+						$clBalance = (int)$clLeaveBalance->balance;
+					}
+					$allDates = [];
+					$dateCursor = $startDate->copy();
+					while ($dateCursor->lte($endDate)) {
+						$dateStr = $dateCursor->format('Y-m-d');
+						if (in_array($dateStr, $holidayDates) || $dateCursor->dayOfWeek === Carbon::SUNDAY) {
+							$allDates[$dateStr] = 'holiday';
+						} elseif (in_array($dateStr, $deductibleFullDayLwpDates, true)) {
+							$allDates[$dateStr] = 'absent';
+						} elseif (in_array($dateStr, $attendanceDates)) {
+							$allDates[$dateStr] = 'present';
+						} elseif (isset($leaveDates[$dateStr])) {
+							$allDates[$dateStr] = 'leave';
+						} elseif (in_array($dateStr, $deductibleHalfDayDates, true)) {
+							$allDates[$dateStr] = 'half_day_unpaid';
+						} else {
+							$allDates[$dateStr] = 'absent';
+						}
+						$dateCursor->addDay();
+					}
+					$blocks = [];
+					$currentBlock = [];
+					foreach ($allDates as $date => $status) {
+						if ($status !== 'present') {
+							$currentBlock[$date] = $status;
+						} else {
+							if (count($currentBlock) > 0) {
+								$blocks[] = $currentBlock;
+								$currentBlock = [];
+							}
+						}
+					}
+					if (count($currentBlock) > 0) {
+						$blocks[] = $currentBlock;
+					}
+					foreach ($blocks as $block) {
+						$blockDates = array_keys($block);
+						$statuses = array_values($block);
+						$startStatus = $block[$blockDates[0]];
+						$endStatus = $block[$blockDates[count($blockDates)-1]];
+						$sandwichDays = count($blockDates);
+						$holidayAdjacent = false;
+						for ($i = 0; $i < count($statuses); $i++) {
+							if ($statuses[$i] === 'holiday') {
+								$prev = $statuses[$i - 1] ?? null;
+								$next = $statuses[$i + 1] ?? null;
+								if ($prev === 'leave' && $next === 'leave') {
+									$holidayAdjacent = true;
+									break;
+								}
+							}
+						}
+						if ($sandwichDays > 2 && $startStatus === 'leave' && $endStatus === 'leave' && $holidayAdjacent) {
+							if ($isTempStaff) {
+								if ($clBalance >= $sandwichDays) {
+									$clBalance -= $sandwichDays;
+									$sandwichCoveredDays += $sandwichDays;
+								} else {
+									$unApplyLeave += $sandwichDays;
+								}
+							}
+						} else {
+							foreach ($block as $d => $status) {
+								if ($status === 'absent') {
+									$unApplyLeave++;
+								}
+							}
+						}
+					}
+					$unApplyLeave += $rejectedOrUnpaidHalfDays + $unapprovedHalfDaysFromBiometric;
 					$lwp += $unApplyLeave;
 					$workingDaysRatio = ($monthDays - $lwp) / $monthDays;
 					$esicSalary = round($esicgrossSalary * $workingDaysRatio, 2);
@@ -801,6 +879,7 @@ class EmployeePayrollController extends Controller
 						\Log::info("Late Coming Count: $lateComingCount, LWP added: " . floor($lateComingCount / 3));
 						$lwp += floor($lateComingCount / 3);
 					}
+					$unApplyLeave = 0;
 					$workingDays = [];
 					$currentDate = $startDate->copy();
 					while ($currentDate->lte($endDate)) {
@@ -818,25 +897,184 @@ class EmployeePayrollController extends Controller
 					$missingDays = array_diff($workingDays, $attendanceDates);
 					\Log::info('Missing Days: ' . implode(', ', $missingDays));
 
-					$leaveEval = app(ConsecutiveLeavePayrollService::class)->evaluateMonthForPayroll(
-						$employee,
-						$startDate,
-						$endDate,
-						$holidayDates,
-						(bool) $biometricRequired,
-						$attendanceDates,
-						$deductibleFullDayLwpDates,
-						$deductibleHalfDayDates,
-						(float) $rejectedOrUnpaidHalfDays,
-						(float) $unapprovedHalfDaysFromBiometric,
-						true
-					);
-					$unApplyLeave = $leaveEval['unApplyLeave'];
-					$sandwichCoveredDays = $leaveEval['sandwichCoveredDays'];
-					$sandwichApplied = $leaveEval['sandwichApplied'];
-					$approvedPaidLeaveDays = $leaveEval['approvedPaidLeaveDays'];
+					$leaveDates = [];
+					foreach ($employee->leaveRequest as $lr) {
+						$lrStatus = strtolower(trim((string) $lr->status));
+						$lrIsHalfDay = in_array(strtolower(trim((string) $lr->is_half_day)), ['1', 'true', 'yes', 'on'], true);
+						if ($lrStatus === 'approved' && !$lrIsHalfDay && !$this->isLwpLeaveRequest($lr)) {
+							$period = Carbon::parse($lr->start_date)->toPeriod(Carbon::parse($lr->end_date));
+							foreach ($period as $d) {
+								$leaveDates[$d->format('Y-m-d')] = true;
+							}
+						}
+					}
+					\Log::info('All Leave Dates: ' . implode(', ', array_keys($leaveDates)));
+
+					// --- Sandwich Rule: scan for continuous blocks of absence (including holidays/weekends in between) ---
+					$sandwichCoveredDays = 0;
+					$sandwichApplied = false;
+					$isTempStaff = false;
+					if (isset($employee->staffType->staff_type_name)) {
+
+						$isTempStaff = stripos($employee->staffType->staff_type_name, 'temp') !== false;
+					}
+					\Log::info('Staff Type: ' . ($isTempStaff ? 'Temporary' : 'Permanent'));
+				// Initialize CL balance (fetch from leave balance relationship)
+				$clBalance = 0;
+				$clLeaveTypeId = 1; // Default to permanent staff
+				if ($isTempStaff) {
+					$clLeaveTypeId = 5; // Temporary staff
+				}
+				$clLeaveBalance = $employee->leaveBalances->where('leave_type_id', $clLeaveTypeId)->first();
+				if ($clLeaveBalance) {
+					$clBalance = (int)$clLeaveBalance->balance;
+				}
+					\Log::info("CL Balance for Employee ID {$employee->id}: $clBalance");
+
+					// Build a day-by-day status array for the month
+					$allDates = [];
+					$dateCursor = $startDate->copy();
+					while ($dateCursor->lte($endDate)) {
+						$dateStr = $dateCursor->format('Y-m-d');
+						if (in_array($dateStr, $holidayDates) || $dateCursor->dayOfWeek === Carbon::SUNDAY) {
+							$allDates[$dateStr] = 'holiday';
+						} elseif (in_array($dateStr, $deductibleFullDayLwpDates, true)) {
+							$allDates[$dateStr] = 'absent';
+						} elseif (in_array($dateStr, $attendanceDates)) {
+							$allDates[$dateStr] = 'present';
+						} elseif (isset($leaveDates[$dateStr])) {
+							$allDates[$dateStr] = 'leave';
+						} elseif (in_array($dateStr, $deductibleHalfDayDates, true)) {
+							$allDates[$dateStr] = 'half_day_unpaid';
+						} else {
+							$allDates[$dateStr] = 'absent';
+						}
+						$dateCursor->addDay();
+					}
+
+					// Find all blocks of consecutive non-present days
+					$blocks = [];
+					$currentBlock = [];
+					foreach ($allDates as $date => $status) {
+						if ($status !== 'present') {
+							$currentBlock[$date] = $status;
+						} else {
+							if (count($currentBlock) > 0) {
+								$blocks[] = $currentBlock;
+								$currentBlock = [];
+							}
+						}
+					}
+					if (count($currentBlock) > 0) {
+						$blocks[] = $currentBlock;
+					}
+					foreach ($blocks as $block) {
+						$blockDates = array_keys($block);
+						$statuses = array_values($block);
+						$blockStr = implode(', ', $blockDates);
+						$startStatus = $block[$blockDates[0]];
+						$endStatus = $block[$blockDates[count($blockDates)-1]];
+						$sandwichDays = count($blockDates);
+						\Log::info("Checking block: $blockStr | Statuses: " . implode(', ', $statuses));
+						// Sandwich rule: require a holiday/weekend inside the block that is directly flanked
+						// by leave (previous and next day both 'leave'). Only then apply sandwich.
+						$holidayAdjacent = false;
+						for ($i = 0; $i < count($statuses); $i++) {
+							if ($statuses[$i] === 'holiday') {
+								$prev = $statuses[$i - 1] ?? null;
+								$next = $statuses[$i + 1] ?? null;
+								if ($prev === 'leave' && $next === 'leave') {
+									$holidayAdjacent = true;
+									break;
+								}
+							}
+						}
+						if ($sandwichDays > 2 && $startStatus === 'leave' && $endStatus === 'leave' && $holidayAdjacent) {
+							\Log::info("Sandwich Rule Triggered: Block $blockStr (Days: $sandwichDays). Holiday inside directly flanked by leaves.");
+							// All days in block (leave, holiday, absent) are treated as leave
+							$leaveCount = 0; $holidayCount = 0; $absentCount = 0;
+							foreach ($block as $d => $status) {
+								if ($status === 'leave') $leaveCount++;
+								if ($status === 'holiday') $holidayCount++;
+								if ($status === 'absent') $absentCount++;
+							}
+							\Log::info("Block breakdown: Leaves=$leaveCount, Holidays/Weekends=$holidayCount, Absents=$absentCount");
+							// Create approved leave request for sandwich-covered days (only for temporary employees)
+							if ($isTempStaff) {
+								// First check if all sandwich days are already approved
+								$blockDates = array_keys($block);
+								$allDaysApproved = true;
+								foreach ($blockDates as $bd) {
+									$date = Carbon::parse($bd)->startOfDay();
+									$isApproved = HrmsLeaveRequest::where('employee_id', $employee->id)
+										->where('leave_type_id', 5)
+										->whereRaw('LOWER(status) = ?', ['approved'])
+										->whereDate('start_date', '<=', $date)
+										->whereDate('end_date', '>=', $date)
+										->exists();
+									if (!$isApproved) {
+										$allDaysApproved = false;
+										break;
+									}
+								}
+								if ($allDaysApproved) {
+									\Log::info("All sandwich days ($sandwichDays) are already approved for employee {$employee->id}. No CL deduction needed.");
+									$sandwichCoveredDays += $sandwichDays;
+									$sandwichApplied = true;
+								} elseif ($clBalance >= $sandwichDays) {
+									\Log::info("CL balance ($clBalance) is sufficient for sandwich days ($sandwichDays). Deducting from leave balance.");
+									$clBalance -= $sandwichDays;
+									$sandwichCoveredDays += $sandwichDays;
+                                    $sandwichApplied = true;
+									$blockDates = array_keys($block);
+									$clStartDate = Carbon::parse($blockDates[0]);
+									$clEndDate = Carbon::parse($blockDates[count($blockDates)-1]);
+                                    
+									$existingApprovedLeave = HrmsLeaveRequest::where('employee_id', $employee->id)
+										->where('leave_type_id', 5)
+										->where('start_date', $clStartDate)
+										->where('end_date', $clEndDate)
+										->whereRaw('LOWER(status) = ?', ['approved'])
+										->first();
+                                    
+									if (!$existingApprovedLeave) {
+										HrmsLeaveRequest::create([
+											'employee_id' => $employee->id,
+											'leave_type_id' => 5, // CL (Casual Leave)
+											'start_date' => $clStartDate,
+											'end_date' => $clEndDate,
+											'status' => 'Approved',
+											'reason' => 'Sandwich Rule Applied - Auto Approved'
+										]);
+										\Log::info("Created approved leave request for CL from {$clStartDate->format('Y-m-d')} to {$clEndDate->format('Y-m-d')} (Temporary Staff)");
+									} else {
+										\Log::info("Approved leave request already exists for CL from {$clStartDate->format('Y-m-d')} to {$clEndDate->format('Y-m-d')}. Skipping creation.");
+									}
+								} else {
+									$sandwichApplied = true;
+									\Log::info("CL balance ($clBalance) is INSUFFICIENT for sandwich days ($sandwichDays). All become LWP.");
+									$unApplyLeave += $sandwichDays;
+								}
+							}else{
+								\Log::info("No sandwich application for permanent staff. Block $blockStr treated as unapproved leave if absent, but no automatic approval given.");
+							}
+							foreach ($block as $d => $status) {
+								\Log::info("Sandwich day: $d | Status: $status");
+							}
+						} else {
+							// Normal unapproved leave counting for absents not covered by sandwich
+							foreach ($block as $d => $status) {
+								if ($status === 'absent') {
+									\Log::info("Unapproved leave on $d");
+									$unApplyLeave++;
+								}
+							}
+						}
+					}
+
+					$unApplyLeave += $rejectedOrUnpaidHalfDays + $unapprovedHalfDaysFromBiometric;
 					$lwp += $unApplyLeave;
-					\Log::info("LWP: $lwp (Late: $lateComingCount, Unapproved Leave: $unApplyLeave, CL Adjusted: {$leaveEval['clAdjustedDays']}, Unpaid Holidays: {$leaveEval['unpaidHolidayDays']})");
+					\Log::info("LWP: $lwp (Late: $lateComingCount, Unapproved Leave: $unApplyLeave)");
 
 					// --- ESIC and EFPA ---
 					// --- ESIC and EFPA ---
@@ -905,8 +1143,8 @@ class EmployeePayrollController extends Controller
 						'esic' => $esic,
 						'late_deduction_amount' => $lateDeductionAmount,
 						
-// 🔥 Leave Records (includes paid leaves + sandwich-covered days)
-							'approved_leaves' => $approvedPaidLeaveDays,
+// 🔥 Leave Records (includes sandwich-covered days)
+							'approved_leaves' => $sandwichCoveredDays,
 						'sandwich_leaves' => $sandwichCoveredDays,
 						'unapproved_leaves' => $unApplyLeave,
 						'lwp_days' => $lwp,
@@ -1338,8 +1576,6 @@ class EmployeePayrollController extends Controller
 			$leaveDays = $leaveStart->diffInDays($leaveEnd) + 1;
 			if ((bool) $leaveRequest->is_half_day) {
 				$leaveDays = 0.5;
-			} elseif ($leaveRequest->cl_days_deducted !== null) {
-				$leaveDays = (float) $leaveRequest->cl_days_deducted;
 			}
 
 			if (strtolower(trim((string) $leaveRequest->status)) === 'approved' && !$this->isLwpLeaveRequest($leaveRequest)) {
@@ -1349,10 +1585,8 @@ class EmployeePayrollController extends Controller
 			}
 		}
 
+		$approvedLeaves = $approvedLeaves ?: (float) ($report->approved_leaves ?? 0);
 		$lwpDays = (float) ($report->lwp_days ?? $unapprovedLeaves);
-		$approvedLeaves = ($report->approved_leaves !== null && ((float) $report->approved_leaves > 0 || $lwpDays > 0))
-			? (float) $report->approved_leaves
-			: ($approvedLeaves ?: (float) ($report->approved_leaves ?? 0));
 		$paidDays = max(0, ($report->month_days ?? $monthStart->daysInMonth) - $lwpDays);
 
 		return view('backend.HRMS.salary_slip_print', compact(

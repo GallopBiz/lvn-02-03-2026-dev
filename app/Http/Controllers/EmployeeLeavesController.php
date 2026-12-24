@@ -24,7 +24,6 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use App\Services\Hrms\CasualLeaveBalanceService;
-use App\Services\Hrms\ConsecutiveLeavePayrollService;
 
 class EmployeeLeavesController extends Controller
 {
@@ -233,30 +232,20 @@ class EmployeeLeavesController extends Controller
                 );
             }
         } elseif ($originalLeaveType && $originalLeaveType->is_paid) {
-            if ($mainRequest->cl_days_deducted !== null) {
-                $leaveBalance = HrmsEmployeeLeaveBalance::where('employee_id', $mainRequest->employee_id)
-                    ->where('leave_type_id', $mainRequest->leave_type_id)
-                    ->first();
-                if ($leaveBalance) {
-                    $leaveBalance->balance = round((float) $leaveBalance->balance + (float) $mainRequest->cl_days_deducted, 1);
-                    $leaveBalance->save();
-                }
-            } else {
-                $period = CarbonPeriod::create(
-                    Carbon::parse($mainRequest->start_date),
-                    Carbon::parse($mainRequest->end_date)
-                );
+            $period = CarbonPeriod::create(
+                Carbon::parse($mainRequest->start_date),
+                Carbon::parse($mainRequest->end_date)
+            );
 
-                foreach ($period as $date) {
-                    if ($date->dayOfWeek !== Carbon::SUNDAY) {
-                        $leaveBalance = HrmsEmployeeLeaveBalance::where('employee_id', $mainRequest->employee_id)
-                            ->where('leave_type_id', $mainRequest->leave_type_id)
-                            ->first();
+            foreach ($period as $date) {
+                if ($date->dayOfWeek !== Carbon::SUNDAY) {
+                    $leaveBalance = HrmsEmployeeLeaveBalance::where('employee_id', $mainRequest->employee_id)
+                        ->where('leave_type_id', $mainRequest->leave_type_id)
+                        ->first();
 
-                        if ($leaveBalance) {
-                            $leaveBalance->balance = round((float) $leaveBalance->balance + 1, 1);
-                            $leaveBalance->save();
-                        }
+                    if ($leaveBalance) {
+                        $leaveBalance->balance = round((float) $leaveBalance->balance + 1, 1);
+                        $leaveBalance->save();
                     }
                 }
             }
@@ -288,22 +277,11 @@ class EmployeeLeavesController extends Controller
             $leaveTypesByDate,
             $isHalfDay
         ) {
-            $remainingTrackedDeducted = $mainRequest->cl_days_deducted !== null && !$isHalfDay
-                ? (float) $mainRequest->cl_days_deducted
-                : null;
-
             foreach ($leaveTypesByDate as $date => $newLeaveTypeId) {
                 $newLeaveTypeId = (int) $newLeaveTypeId;
                 $newLeaveType = HrmsLeaveType::find($newLeaveTypeId);
 
-                if ($isHalfDay) {
-                    $clDaysDeducted = $mainRequest->cl_days_deducted;
-                } elseif ($remainingTrackedDeducted !== null && $newLeaveType && $newLeaveType->is_paid) {
-                    $clDaysDeducted = $remainingTrackedDeducted;
-                    $remainingTrackedDeducted = 0.0;
-                } else {
-                    $clDaysDeducted = null;
-                }
+                $clDaysDeducted = $mainRequest->cl_days_deducted;
 
                 // If Admin changed the leave type for this date:
                 if ($newLeaveTypeId !== (int) $mainRequest->leave_type_id) {
@@ -317,19 +295,12 @@ class EmployeeLeavesController extends Controller
                             $clDaysDeducted = null;
                         }
                     } elseif ($originalLeaveType && $originalLeaveType->is_paid) {
-                        $refundStep = 1.0;
-                        if ($remainingTrackedDeducted !== null) {
-                            $refundStep = min(1.0, $remainingTrackedDeducted);
-                            $remainingTrackedDeducted = round(max(0.0, $remainingTrackedDeducted - $refundStep), 1);
-                        }
-                        if ($refundStep > 0) {
-                            $oldBalance = HrmsEmployeeLeaveBalance::where('employee_id', $mainRequest->employee_id)
-                                ->where('leave_type_id', $mainRequest->leave_type_id)
-                                ->first();
-                            if ($oldBalance) {
-                                $oldBalance->balance = round((float) $oldBalance->balance + $refundStep, 1);
-                                $oldBalance->save();
-                            }
+                        $oldBalance = HrmsEmployeeLeaveBalance::where('employee_id', $mainRequest->employee_id)
+                            ->where('leave_type_id', $mainRequest->leave_type_id)
+                            ->first();
+                        if ($oldBalance) {
+                            $oldBalance->balance = round((float) $oldBalance->balance + 1, 1);
+                            $oldBalance->save();
                         }
                     }
 
@@ -457,15 +428,12 @@ class EmployeeLeavesController extends Controller
                             }
                         }
                     } elseif ($oldLeaveType && $oldLeaveType->is_paid) {
-                        $refundOld = $leaveRequest->cl_days_deducted !== null
-                            ? (float) $leaveRequest->cl_days_deducted
-                            : (float) $oldDays;
                         $oldBalance = HrmsEmployeeLeaveBalance::where('employee_id', $employee->id)
                             ->where('leave_type_id', $leaveRequest->leave_type_id)
                             ->lockForUpdate()
                             ->first();
                         if ($oldBalance) {
-                            $oldBalance->balance = round((float) $oldBalance->balance + $refundOld, 1);
+                            $oldBalance->balance = round((float) $oldBalance->balance + $oldDays, 1);
                             $oldBalance->save();
                         }
                     }
@@ -477,26 +445,14 @@ class EmployeeLeavesController extends Controller
                             $newClDaysDeducted = app(CasualLeaveBalanceService::class)->deduct($employee, 0.5);
                         }
                     } elseif ($newLeaveType->is_paid) {
-                        $consecutiveService = app(ConsecutiveLeavePayrollService::class);
                         $newBalance = HrmsEmployeeLeaveBalance::where('employee_id', $employee->id)
                             ->where('leave_type_id', $newLeaveTypeId)
                             ->lockForUpdate()
                             ->first();
-                        $isTempPaidOverLimit = false;
-                        $deductAmount = (float) $newDays;
-                        if ($consecutiveService->isTemporaryStaff($employee)) {
-                            $spanInfo = $consecutiveService->evaluateContiguousPaidRequestSpan((int) $employee->id, $newStart, $newEnd, (int) $leaveRequest->id);
-                            if ($spanInfo['total_days'] > ConsecutiveLeavePayrollService::CONTINUOUS_LEAVE_THRESHOLD_DAYS) {
-                                $isTempPaidOverLimit = true;
-                                $remainingCap = max(0.0, 1.0 - (float) $spanInfo['already_deducted_paid']);
-                                $deductAmount = round(min((float) ($newBalance ? $newBalance->balance : 0), $remainingCap), 1);
-                                $newClDaysDeducted = $deductAmount;
-                            }
+                        if (!$newBalance || (float) $newBalance->balance < $newDays) {
+                            throw new \DomainException("Insufficient leave balance in {$newLeaveType->name} ({$newDays} day(s) required).");
                         }
-                        if (!$newBalance || (!$isTempPaidOverLimit && (float) $newBalance->balance < $deductAmount)) {
-                            throw new \DomainException("Insufficient leave balance in {$newLeaveType->name} ({$deductAmount} day(s) required).");
-                        }
-                        $newBalance->balance = round(max(0.0, (float) $newBalance->balance - $deductAmount), 1);
+                        $newBalance->balance = round((float) $newBalance->balance - $newDays, 1);
                         $newBalance->save();
                     }
                 } elseif (!$newIsHalfDay) {
